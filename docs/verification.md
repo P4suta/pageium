@@ -87,6 +87,7 @@ The related-page tests rank fixed vectors, so they need no language model.
 They check the passage boundaries, the thresholds, the reuse of stored embeddings, and the refusal of a damaged model.
 Another test starts the inference runtime in an empty home directory and checks that it writes no telemetry cache.
 A Rust test interrupts the embedding process with a new scan.
+Other Rust tests prepare a library in one run, start a server without preparation, and compare composed and decomposed file names.
 To judge the ranking, search a real library for questions with known answers and for unrelated questions.
 [ONNX Runtime telemetry](https://github.com/microsoft/onnxruntime/blob/v1.31.1/docs/Privacy.md)
 

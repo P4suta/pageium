@@ -57,7 +57,7 @@ Create folders on the share and select **Rescan library** after adding, moving, 
 Each scan prepares covers for up to eight of the newest additions while the catalog remains available.
 The scan waits up to four seconds for the previews and then lets the remaining conversions finish in the background.
 Open a folder to browse its contents, or search titles, folder names, and text within the open folder and its descendants.
-Text search covers more books as the server prepares their text after a scan.
+Text search covers the books that [another computer prepared](#prepare-the-library-on-another-computer).
 Select an ancestor in the folder path to return to it.
 Moving or renaming a PDF gives it a different reading-position identifier.
 Restart the service after replacing the host mount so the container binds the mounted share.
@@ -66,15 +66,35 @@ Zoom in to eight times the fitted size with a desktop trackpad pinch, the Zoom i
 The minus key zooms out and the zero key resets the zoom level.
 To stop the service while keeping the reading history, run `systemctl --user stop pageium.service`.
 
+## Prepare the library on another computer
+
+The supplied Quadlet sets `PAGEIUM_PREPARE=elsewhere`, so the Pi extracts and embeds no text.
+Use a Mac or Linux computer that can read the same books folder and open an SSH session as the Pi's app account.
+Check out the Pageium revision of the running image, because the server ignores text from a different extractor.
+Download the [language model](#find-related-pages), because the recipe copies it with the library.
+Pass the books folder and the SSH destination to the recipe.
+
+```sh
+mise x -- just send-library /path/to/books apps@raspberrypi
+```
+
+The recipe extracts the text of each book, embeds its pages, copies the result to the Pi, and restarts the service.
+Later runs prepare the new and changed books.
+A new book opens without preparation and joins text search after the next run.
+The search results report how many books text search covers.
+
+To prepare books on the Pi instead, remove `PAGEIUM_PREPARE` from the Quadlet.
+
 ## Find related pages
 
 When no page contains the search text, Pageium can list the pages closest to it in meaning.
 Enclose a phrase in quotation marks to search only for that phrase.
-Related pages need a 135 MB language model in the state directory.
+Related pages need a 135 MB language model.
+Download it on the computer that prepares the library, and the recipe copies it to the Pi.
 
 ```sh
-mkdir -p ~/.local/share/pageium/state/semantic
-cd ~/.local/share/pageium/state/semantic
+mkdir -p .local/prepared/semantic
+cd .local/prepared/semantic
 model=https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78
 curl -fL -o tokenizer.json "$model/tokenizer.json"
 curl -fL -o tokenizer_config.json "$model/tokenizer_config.json"
@@ -83,10 +103,8 @@ chmod 0644 tokenizer.json tokenizer_config.json model.onnx
 ```
 
 Pageium checks the SHA-256 digest of each file before using it.
-Select **Rescan library** to start embedding the prepared pages.
-The server embeds them at low priority and stores the result in `embedded-pages.sqlite3`.
-Later scans embed only pages with new text.
-The first question after a start waits for the model to load.
+A Pi that prepares its own books reads the model from `semantic` in its state directory.
+The server embeds each question, and the first question after a start waits for the model to load.
 [Multilingual E5 small](https://huggingface.co/intfloat/multilingual-e5-small)
 
 ## Upgrade and roll back
@@ -105,6 +123,9 @@ podman build --platform linux/arm64 --tag localhost/pageium:local --file Contain
 systemctl --user restart pageium.service
 curl -fsS http://127.0.0.1:8787/healthz
 ```
+
+Run `send-library` again after an upgrade that changes text extraction or PDF.js.
+Until then, the search results report that text search covers no books.
 
 Open the library and a PDF.
 Then review the images that lost their last tag and remove them.
