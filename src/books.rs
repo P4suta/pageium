@@ -11,6 +11,7 @@ use cap_std::{
     fs::{Dir, Metadata, ReadDir},
 };
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 
 pub(crate) struct Source {
     pub(crate) books: PathBuf,
@@ -127,7 +128,10 @@ impl FileVersion {
         let mut digest = Sha256::new();
         digest.update(self.bytes.to_be_bytes());
         digest.update(nanos.to_be_bytes());
-        digest.update(path.as_os_str().as_encoded_bytes());
+        match path.to_str() {
+            Some(name) => digest.update(name.nfc().collect::<String>()),
+            None => digest.update(path.as_os_str().as_encoded_bytes()),
+        }
         format!("{:x}", digest.finalize())
     }
 }
@@ -289,6 +293,17 @@ mod tests {
         assert_eq!(names, ["Scan3", "Scan2"]);
         assert!(after.newest_additions(&after, 8).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn identifies_a_book_by_its_composed_name() {
+        let version = super::FileVersion {
+            bytes: 1,
+            modified: std::time::UNIX_EPOCH,
+        };
+        let composed = version.id(Path::new("./学び.pdf"));
+        assert_eq!(version.id(Path::new("./学ひ\u{3099}.pdf")), composed);
+        assert_ne!(version.id(Path::new("./学ひ.pdf")), composed);
     }
 
     #[test]

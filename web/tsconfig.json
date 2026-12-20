@@ -12,10 +12,12 @@
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
 		"verbatimModuleSyntax": true,
+		"allowImportingTsExtensions": true,
 		"noEmit": true
 	},
 	"include": [
 		"src",
+		"unit",
 		"tests",
 		"audits",
 		"vite.config.ts",

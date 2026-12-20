@@ -198,6 +198,154 @@ async fn browses_scanned_folders_and_searches_only_the_selected_branch() -> Resu
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct PassagesPage {
+    hits: Vec<PassageHit>,
+    related: bool,
+    page: usize,
+    pages: usize,
+    total: usize,
+    searched: usize,
+    books: usize,
+}
+
+#[derive(Deserialize)]
+struct PassageHit {
+    book: String,
+    title: String,
+    folder: String,
+    page: u32,
+    r#match: String,
+}
+
+const TEXT_SEARCH: &str = r#"
+import { createInterface } from "node:readline";
+for await (const line of createInterface({ input: process.stdin })) {
+    const { query, books, offset, limit } = JSON.parse(line);
+    const found = books.flatMap((book) =>
+        Array.from({ length: 20 }, (_, index) => ({ book, page: index + 1, before: "", match: query, after: "" })));
+    const hits = found.slice(offset, offset + limit);
+    if (query === "removed") hits[0].book = "removed";
+    const related = query === "question";
+    process.stdout.write(`${JSON.stringify({ searched: 1, total: found.length, related, hits })}\n`);
+}
+"#;
+
+async fn passages_status(app: &Pageium, query: &str) -> Result<StatusCode> {
+    let uri = format!("/api/library/passages?{query}");
+    let response = request(app.router(), Method::GET, &uri, &[], Body::empty()).await?;
+    Ok(response.status())
+}
+
+async fn passages_page(app: &Pageium, query: &str) -> Result<PassagesPage> {
+    let uri = format!("/api/library/passages?{query}");
+    let response = request(app.router(), Method::GET, &uri, &[], Body::empty()).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    Ok(serde_json::from_slice(&body(response).await?)?)
+}
+
+#[tokio::test]
+async fn finds_passages_in_the_selected_branch_and_pages_through_them() -> Result<()> {
+    let fixture = Fixture::empty()?;
+    let root = fixture.directory.path();
+    for path in ["books/Novels", "web", "src"] {
+        fs::create_dir(root.join(path))?;
+    }
+    fs::write(root.join("src/search-library.mts"), TEXT_SEARCH)?;
+    let app = &fixture.app;
+    assert_eq!(
+        passages_status(app, "q=sea").await?,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    for path in [
+        "books/beta.pdf",
+        "books/Alpha.pdf",
+        "books/Novels/Coast.pdf",
+    ] {
+        fs::write(root.join(path), PDF)?;
+    }
+    app.refresh().await;
+
+    let first = passages_page(app, "q=%20sea%20").await?;
+    assert_eq!((first.page, first.pages, first.total), (1, 2, 60));
+    assert_eq!((first.searched, first.books), (1, 3));
+    assert!(!first.related);
+    assert!(passages_page(app, "q=question").await?.related);
+    assert_eq!(first.hits.len(), 30);
+    let hit = &first.hits[0];
+    assert_eq!((hit.title.as_str(), hit.page), ("Alpha", 1));
+    assert_eq!(hit.r#match, "sea");
+    assert_eq!(first.hits[29].title, "beta");
+    let second = passages_page(app, "q=sea&page=2").await?;
+    assert_eq!((second.page, second.hits.len()), (2, 30));
+    assert_eq!(second.hits[29].title, "Coast");
+    assert!(passages_page(app, "q=sea&page=3").await?.hits.is_empty());
+
+    let folder = &folder_page(app, "", "page=1").await?.directory.folders[0].id;
+    let branch = passages_page(app, &format!("q=sea&folder={folder}")).await?;
+    assert_eq!((branch.books, branch.total), (1, 20));
+    assert_eq!(branch.hits[0].folder, "Novels");
+    let removed = passages_page(app, "q=removed").await?;
+    assert_eq!(removed.hits.len(), 29);
+    assert!(removed.hits.iter().all(|hit| hit.book != "removed"));
+
+    for (query, status) in [
+        ("q=%20", StatusCode::BAD_REQUEST),
+        ("folder=", StatusCode::BAD_REQUEST),
+        ("q=sea&page=0", StatusCode::BAD_REQUEST),
+        ("q=sea&folder=absent", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(passages_status(app, query).await?, status, "{query}");
+    }
+    let longest = "a".repeat(240);
+    assert_eq!(
+        passages_status(app, &format!("q={longest}")).await?,
+        StatusCode::OK
+    );
+    assert_eq!(
+        passages_status(app, &format!("q={longest}a")).await?,
+        StatusCode::BAD_REQUEST
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepares_every_new_book_in_one_run() -> Result<()> {
+    let fixture = Fixture::empty()?;
+    let path = |name: &str| fixture.directory.path().join(name);
+    fs::create_dir(path("src"))?;
+    fs::write(
+        path("src/prepare-book-text.mts"),
+        r#"
+import { appendFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+appendFileSync(`${import.meta.dirname}/runs`, "text ");
+process.stdout.write(gzipSync("{}"));
+"#,
+    )?;
+    fs::write(
+        path("src/embed-library.mts"),
+        r#"
+import { appendFileSync } from "node:fs";
+appendFileSync(`${import.meta.dirname}/runs`, `${process.argv[6]} `);
+"#,
+    )?;
+    assert!(fixture.app.prepare().await.is_err(), "no books to prepare");
+
+    fs::write(path("books/First.pdf"), PDF)?;
+    assert_eq!(fixture.app.prepare().await?, 0);
+    fs::write(path("books/Second.pdf"), PDF)?;
+    assert_eq!(fixture.app.prepare().await?, 0);
+    assert_eq!(
+        fs::read_to_string(path("src/runs"))?,
+        "text complete text complete "
+    );
+
+    fs::write(path("src/embed-library.mts"), "process.exit(1);")?;
+    assert!(fixture.app.prepare().await.is_err(), "failed embedding");
+    Ok(())
+}
+
 #[tokio::test]
 async fn pages_across_folders_and_books_without_repeating_either() -> Result<()> {
     let fixture = Fixture::empty()?;
@@ -495,6 +643,32 @@ async fn serves_a_cached_preview_only_for_the_current_book_version() -> Result<(
     let expired = request(fixture.app.router(), Method::GET, &uri, &[], Body::empty()).await?;
     assert_eq!(expired.status(), StatusCode::NOT_FOUND);
     assert_eq!(expired.headers()[header::CACHE_CONTROL], "no-store");
+    Ok(())
+}
+
+#[tokio::test]
+async fn serves_a_prepared_page_image_before_a_cached_one() -> Result<()> {
+    let fixture = Fixture::one_book().await?;
+    let id = &shelf(&fixture.app).await?.books[0].id;
+    let prepared = b"\xff\xd8prepared\xff\xd9";
+    for (database, jpeg) in [
+        ("previews.sqlite3", b"\xff\xd8cached\xff\xd9".as_slice()),
+        ("page-images.sqlite3", prepared),
+    ] {
+        let path = fixture.directory.path().join("state").join(database);
+        let db = rusqlite::Connection::open(path)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS previews(book TEXT NOT NULL, page INTEGER NOT NULL,
+             jpeg BLOB NOT NULL, UNIQUE(book, page)) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO previews(book,page,jpeg) VALUES (?1, 1, ?2)",
+            rusqlite::params![id, jpeg],
+        )?;
+    }
+    let uri = format!("/api/books/{id}/preview/1");
+    let image = request(fixture.app.router(), Method::GET, &uri, &[], Body::empty()).await?;
+    assert_eq!(body(image).await?, prepared.as_slice());
     Ok(())
 }
 

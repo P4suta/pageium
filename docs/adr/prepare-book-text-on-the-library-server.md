@@ -24,7 +24,7 @@ A server-side term index could search the whole library, but mapping results to 
 ## Consequences
 
 Preparation consumes server time and local disk space.
-Apply the [copy-permission decision](return-match-positions-for-copy-restricted-books.md) and discard obsolete file revisions.
+Serve [every readable book](serve-prepared-text-for-every-readable-book.md) and discard obsolete file revisions.
 Revisit query execution if matching prepared text becomes the main source of latency.
 
 ## Confirmation

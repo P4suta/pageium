@@ -74,8 +74,22 @@ They check the panel surfaces, the inset search field, and the outline around a 
 The first-search scenarios count matches while a distant PDF byte range is unavailable and check highlights across Japanese line breaks and invisible text from optical character recognition.
 They replace a prepared PDF and check that the server removes its obsolete text.
 The password scenario checks that the cache excludes books that require a password.
-The copy-restriction scenario checks that the server returns match positions and keeps the prepared text private.
+The copy-restriction scenario checks that the server returns the prepared text and the reader highlights its matches.
+A Rust test stores text in a database that the previous release prepared.
+
+The library search scenarios open a passage from the shelf and check its highlight, the unchanged reading position, and the way back to it.
+They keep the cited page in view when its text has no match, commit Japanese input once, and retry a failed search.
+Node tests cover folded text, quoted phrases, spelling variants, and books that the server adds, replaces, and removes.
+Rust tests abandon a query, stop the search process, and page through results within a folder.
 [PDF.js find controller](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_find_controller.js)
+
+The related-page tests rank fixed vectors, so they need no language model.
+They check the passage boundaries, the thresholds, the reuse of stored embeddings, and the refusal of a damaged model.
+Another test starts the inference runtime in an empty home directory and checks that it writes no telemetry cache.
+A Rust test interrupts the embedding process with a new scan.
+Other Rust tests prepare a library in one run, start a server without preparation, and compare composed and decomposed file names.
+To judge the ranking, search a real library for questions with known answers and for unrelated questions.
+[ONNX Runtime telemetry](https://github.com/microsoft/onnxruntime/blob/v1.31.1/docs/Privacy.md)
 
 The wheel tests approach page starts from both directions and check that the fitted reader snaps into place.
 They check free scrolling inside tall pages, while magnified, and with reduced motion.

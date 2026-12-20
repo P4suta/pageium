@@ -8,6 +8,7 @@ import {
 	rescanLibrary,
 } from "./api";
 import { element, icon, message } from "./dom";
+import { LibraryPassages } from "./library-passages";
 import { type ShelfLocation, shelfHref } from "./location";
 import { ShelfGrid } from "./shelf-grid";
 
@@ -37,6 +38,7 @@ export class Shelf {
 	#tail = element("div", "shelf-tail");
 	#more = element("button", "shelf-more");
 	#moreLabel = element("span");
+	#passages = new LibraryPassages(() => this.#location);
 	#browse: Browse | null = null;
 	#request: AbortController | null = null;
 	#timer = 0;
@@ -75,7 +77,7 @@ export class Shelf {
 
 		const field = element("label", "shelf-search");
 		this.#input.type = "search";
-		this.#input.placeholder = "Search books by title or folder";
+		this.#input.placeholder = "Search titles and text";
 		this.#input.setAttribute("aria-label", "Search books");
 		this.#input.addEventListener("input", (event) => {
 			if (!(event instanceof InputEvent) || !event.isComposing) this.#search();
@@ -84,7 +86,11 @@ export class Shelf {
 		field.append(icon("search"), this.#input);
 		this.#total.setAttribute("role", "status");
 		this.#tools.hidden = true;
-		this.#tools.append(field, this.#total);
+		// Books that load above the passages would move them away from the reader.
+		this.#passages.jump.addEventListener("click", () =>
+			this.#observer.disconnect(),
+		);
+		this.#tools.append(field, this.#passages.jump, this.#total);
 
 		this.#more.type = "button";
 		this.#more.append(icon("arrow-left"), this.#moreLabel);
@@ -101,6 +107,7 @@ export class Shelf {
 			this.#status,
 			this.#grid.view,
 			this.#tail,
+			this.#passages.view,
 		);
 	}
 
@@ -118,7 +125,7 @@ export class Shelf {
 			this.#input.value = location.query;
 			this.#input.placeholder = location.folder
 				? "Search this folder and subfolders"
-				: "Search books by title or folder";
+				: "Search titles and text";
 			this.#tools.hidden = true;
 			this.#status.replaceChildren();
 			this.#scanStatus.textContent = "";
@@ -148,6 +155,7 @@ export class Shelf {
 
 	pause(): void {
 		this.#active = false;
+		this.#passages.pause();
 		this.#cancel();
 		this.#observer.disconnect();
 		this.#grid.disconnect();
@@ -192,6 +200,7 @@ export class Shelf {
 			let status: Library["status"] | undefined;
 			if (this.#active) {
 				this.#cancel();
+				this.#passages.reset();
 				status = await this.#load(1);
 			}
 			this.#scanStatus.textContent =
@@ -212,6 +221,7 @@ export class Shelf {
 		this.#failed = false;
 		this.#tail.hidden = true;
 		this.#resumeLink.hidden = true;
+		this.#passages.reset();
 		this.#grid.reset();
 	}
 
@@ -309,6 +319,7 @@ export class Shelf {
 			if (recent && !this.#location.folder && !query)
 				this.#showResume(recent.folder_id ? recent : null);
 			else this.#showResume(library.directory.resume);
+			this.#passages.show();
 		}
 		if (fresh || append) {
 			this.#status.replaceChildren();
@@ -316,8 +327,8 @@ export class Shelf {
 				this.#status.append(
 					query
 						? message(
-								"No matching books",
-								"Try another title or folder.",
+								"No matching titles",
+								"Pages from the books appear below.",
 								"search",
 							)
 						: this.#location.folder
@@ -390,7 +401,7 @@ export class Shelf {
 	}
 
 	#focusBook(id: string): void {
-		if (this.#grid.focusEntry(id)) return;
+		if (this.#passages.focusOpened(id) || this.#grid.focusEntry(id)) return;
 		if (!this.#resumeLink.hidden && this.#resumeLink.dataset.book === id) {
 			this.#resumeLink.focus();
 			return;

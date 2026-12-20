@@ -37,6 +37,66 @@ fn poll<T>(mut check: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 }
 
 #[test]
+fn prepares_a_library_and_exits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = |name: &str| root.path().join(name);
+    for name in ["books", "web", "src"] {
+        fs::create_dir(path(name))?;
+    }
+    fs::write(path("web/index.html"), b"Pageium")?;
+    fs::write(path("src/prepare-book-text.mts"), "process.exit(2);")?;
+    fs::write(path("src/embed-library.mts"), "")?;
+    let prepare = || {
+        Command::new(env!("CARGO_BIN_EXE_pageium"))
+            .arg("--books")
+            .arg(path("books"))
+            .arg("--state")
+            .arg(path("state"))
+            .arg("--web")
+            .arg(path("web"))
+            .args(["--prepare", "only"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    };
+    assert_eq!(prepare()?.code(), Some(1), "no books to prepare");
+    fs::write(path("books/Locked.pdf"), b"%PDF-1.7")?;
+    fs::write(
+        path("books/Atlas.pdf"),
+        b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 60 80]>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 80 60]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+",
+    )?;
+    assert!(prepare()?.success());
+    let images = rusqlite::Connection::open(path("state/page-images.sqlite3"))?;
+    let pages = images
+        .prepare("SELECT page FROM previews WHERE substr(jpeg, 1, 2)=x'ffd8' ORDER BY page")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<i64>, _>>()?;
+    assert_eq!(pages, [1, 2]);
+
+    images.execute("UPDATE previews SET jpeg=x'ffd8'", [])?;
+    let kept = || {
+        images.query_row(
+            "SELECT count(*) FROM previews WHERE jpeg=x'ffd8'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+    };
+    assert!(prepare()?.success());
+    assert_eq!(kept()?, 2);
+    fs::remove_file(path("books/Atlas.pdf"))?;
+    assert!(prepare()?.success());
+    assert_eq!(kept()?, 0);
+    Ok(())
+}
+
+#[test]
 fn serves_http_and_shuts_down_on_sigterm() -> Result<()> {
     let root = tempfile::tempdir()?;
     let books = root.path().join("books");

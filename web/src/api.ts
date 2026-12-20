@@ -150,6 +150,64 @@ export async function getLibrary(
 	return parseLibrary(value);
 }
 
+export interface PassageHit {
+	book: string;
+	title: string;
+	folder: string;
+	page: number;
+	before: string;
+	match: string;
+	after: string;
+}
+
+export interface Passages {
+	hits: PassageHit[];
+	page: number;
+	pages: number;
+	total: number;
+	related: boolean;
+	searched: number;
+	books: number;
+}
+
+function isPassageHit(value: unknown): value is PassageHit {
+	return (
+		isObject(value) &&
+		isBookId(value.book) &&
+		isPage(value.page) &&
+		[value.title, value.folder, value.before, value.match, value.after].every(
+			(text) => typeof text === "string",
+		)
+	);
+}
+
+function isPassages(value: unknown): value is Passages {
+	return (
+		isObject(value) &&
+		Array.isArray(value.hits) &&
+		value.hits.every(isPassageHit) &&
+		isPage(value.page) &&
+		isPage(value.pages) &&
+		isCount(value.total) &&
+		typeof value.related === "boolean" &&
+		isCount(value.searched) &&
+		isCount(value.books)
+	);
+}
+
+export async function getPassages(
+	page: number,
+	{ folder, query }: ShelfLocation,
+	signal: AbortSignal,
+): Promise<Passages> {
+	const filter = new URLSearchParams({ q: query, folder, page: String(page) });
+	const response = await fetch(`/api/library/passages?${filter}`, { signal });
+	if (!response.ok) throw new Error("Library text unavailable");
+	const value: unknown = await response.json();
+	if (!isPassages(value)) throw new Error("Invalid library text response");
+	return value;
+}
+
 export async function rescanLibrary(): Promise<void> {
 	const response = await fetch("/api/library/scan", {
 		method: "POST",

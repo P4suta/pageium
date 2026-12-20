@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io,
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     path::Path,
     sync::Arc,
 };
@@ -23,6 +23,7 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 use crate::{
     ScanOutcome, Service,
     books::{Book, Catalog, Folder},
+    library_search::{self, Passage},
     progress::Position,
     range::{RequestRange, Span},
 };
@@ -40,11 +41,11 @@ pub(crate) fn router(service: Arc<Service>, web: &Path) -> Router {
     Router::new()
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/library", get(library))
+        .route("/api/library/passages", get(passages))
         .route("/api/library/scan", post(scan_library))
         .route("/api/books/{id}", get(book))
         .route("/api/books/{id}/pdf", get(pdf).head(pdf))
         .route("/api/books/{id}/text", get(book_text))
-        .route("/api/books/{id}/matches", post(book_matches))
         .route("/api/books/{id}/preview/{page}", get(preview))
         .route("/api/books/{id}/progress", put(save_position))
         .layer(DefaultBodyLimit::max(1024))
@@ -287,6 +288,102 @@ async fn library(
     Ok(Json(response).into_response())
 }
 
+const PASSAGES_PER_PAGE: usize = 30;
+const PASSAGE_QUERY_LIMIT: usize = 240;
+
+#[derive(Deserialize)]
+struct PassageQuery {
+    q: String,
+    folder: Option<String>,
+    page: Option<NonZeroU32>,
+}
+
+#[derive(Serialize)]
+struct PassageView<'a> {
+    book: &'a str,
+    title: &'a str,
+    folder: &'a str,
+    #[serde(flatten)]
+    passage: Passage,
+}
+
+#[derive(Serialize)]
+struct PassagesView<'a> {
+    hits: Vec<PassageView<'a>>,
+    related: bool,
+    searched: usize,
+    books: usize,
+    #[serde(flatten)]
+    pagination: Pagination,
+}
+
+async fn passages(
+    State(service): State<Arc<Service>>,
+    Query(request): Query<PassageQuery>,
+) -> Result<Response, StatusCode> {
+    let query = request.q.trim();
+    if query.is_empty() || query.chars().count() > PASSAGE_QUERY_LIMIT {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let catalog = Arc::clone(&*service.catalog.read().await);
+    let Catalog::Ready { books, folders, .. } = catalog.as_ref() else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let folder = request
+        .folder
+        .as_deref()
+        .map(|id| folders.get(id).ok_or(StatusCode::NOT_FOUND))
+        .transpose()?;
+    let mut selected: Vec<_> = books
+        .iter()
+        .filter(|(_, book)| folder.is_none_or(|folder| book.under(folder)))
+        .map(|(id, book)| (book.title.to_lowercase(), &book.folder, id))
+        .collect();
+    selected.sort();
+    let page = request.page.map_or(1, |page| page.get() as usize);
+    let found = service
+        .book_text
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
+        .library
+        .find(library_search::LibraryQuery {
+            query: query.to_owned(),
+            books: selected.iter().map(|(_, _, id)| (*id).clone()).collect(),
+            offset: (page - 1) * PASSAGES_PER_PAGE,
+            limit: PASSAGES_PER_PAGE,
+        })
+        .await
+        .map_err(|_| {
+            tracing::warn!("Library text search unavailable");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    let hits = found
+        .hits
+        .into_iter()
+        .filter_map(|hit| {
+            let (id, book) = books.get_key_value(&hit.book)?;
+            Some(PassageView {
+                book: id,
+                title: &book.title,
+                folder: &book.folder,
+                passage: hit.passage,
+            })
+        })
+        .collect();
+    Ok(Json(PassagesView {
+        hits,
+        related: found.related,
+        searched: found.searched,
+        books: selected.len(),
+        pagination: Pagination {
+            page,
+            pages: found.total.div_ceil(PASSAGES_PER_PAGE).max(1),
+            total: found.total,
+        },
+    })
+    .into_response())
+}
+
 async fn scan_library(State(service): State<Arc<Service>>, Json(()): Json<()>) -> StatusCode {
     match service.refresh().await {
         ScanOutcome::Ready => StatusCode::NO_CONTENT,
@@ -412,39 +509,7 @@ async fn book_text(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(match prepared {
-        crate::book_text::Prepared::Pages(bytes) => {
-            ([(header::CONTENT_TYPE, "application/gzip")], bytes).into_response()
-        }
-        crate::book_text::Prepared::PositionsOnly => StatusCode::NO_CONTENT.into_response(),
-    })
-}
-
-#[derive(Deserialize)]
-struct FindQuery {
-    query: String,
-}
-
-async fn book_matches(
-    State(service): State<Arc<Service>>,
-    RoutePath(id): RoutePath<String>,
-    Json(request): Json<FindQuery>,
-) -> Result<Response, StatusCode> {
-    if request.query.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    open_pdf(&service, &id).await?;
-    let text = service
-        .book_text
-        .as_ref()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let matches = text
-        .matcher
-        .find(&id, &request.query)
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(matches).into_response())
+    Ok(([(header::CONTENT_TYPE, "application/gzip")], prepared).into_response())
 }
 
 async fn preview(

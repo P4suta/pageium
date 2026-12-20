@@ -1,5 +1,7 @@
 set positional-arguments
 export PLAYWRIGHT_BROWSERS_PATH := justfile_directory() / ".local/playwright"
+# Skip the CUDA libraries that the runtime otherwise downloads on x64 Linux.
+export ONNXRUNTIME_NODE_INSTALL := "skip"
 
 default:
     @just --list
@@ -11,6 +13,12 @@ build:
 
 serve books:
     cargo run --locked -- --books "$1"
+
+# Prepare the books here, copy the result to a server, and restart its service.
+send-library books server: build
+    cargo run --locked -- --books "$1" --state .local/prepared --prepare only
+    rsync --recursive --times .local/prepared/page-images.sqlite3 .local/prepared/book-text.sqlite3 .local/prepared/embedded-pages.sqlite3 .local/prepared/semantic "$2:.local/share/pageium/state/"
+    ssh "$2" systemctl --user restart pageium.service
 
 browser: build
     npm --prefix web exec -- playwright install chromium webkit
@@ -34,7 +42,8 @@ check:
     cargo clippy --locked --all-targets -- -D warnings
     cargo test --locked
     npm --prefix web run check
-    biome ci web/src web/tests web/audits web/vite.config.ts web/playwright.config.ts web/package.json web/tsconfig.json
+    node --test 'web/unit/*.test.mts'
+    biome ci web/src web/unit web/tests web/audits web/vite.config.ts web/playwright.config.ts web/package.json web/tsconfig.json
     npm --prefix web audit --audit-level=high
     gitleaks dir --redact --no-banner
 

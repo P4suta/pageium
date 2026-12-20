@@ -12,8 +12,8 @@ import {
 	savePosition,
 } from "./api";
 import type { BookNavigation } from "./book-navigation";
-import { element, message } from "./dom";
-import { backToShelf, type ShelfLocation } from "./location";
+import { element, icon, message } from "./dom";
+import { backToShelf, type ShelfLocation, type Visit } from "./location";
 import {
 	clearCanvas,
 	coversView,
@@ -141,6 +141,7 @@ export class Reader {
 	#scrollTop = 0;
 	#scrollTimer = 0;
 	#pageSizes = new Map<PageSlot, string>();
+	#visiting: boolean;
 	#pending: Position | null = null;
 	#writing: Promise<void> | null = null;
 	#saveTimer = 0;
@@ -149,7 +150,9 @@ export class Reader {
 		readonly book: Book,
 		location: ShelfLocation,
 		readonly saveAfter?: Promise<void>,
+		readonly visit?: Visit,
 	) {
+		this.#visiting = visit !== undefined;
 		const back = backToShelf(location);
 		this.heading = element("h1", "reader-title", book.title);
 		this.heading.tabIndex = -1;
@@ -159,7 +162,7 @@ export class Reader {
 		this.#notice.hidden = true;
 		this.#scroll.tabIndex = 0;
 		this.#scroll.setAttribute("aria-label", "PDF pages");
-		this.#resume = pageSlot(book.progress?.page ?? 1);
+		this.#resume = pageSlot(visit?.page ?? book.progress?.page ?? 1);
 		this.#stack.append(this.#resume.surface);
 		this.#scroll.append(this.#stack);
 		this.#preview(this.#resume, true);
@@ -257,7 +260,7 @@ export class Reader {
 			this.#loading = load(this.book.id, this.#askPassword);
 			const pdf = await this.#loading.promise;
 			if (this.#closed) return;
-			const start = Math.min(pdf.numPages, this.book.progress?.page ?? 1);
+			const start = Math.min(pdf.numPages, this.#resume.number);
 			const [first, { BookNavigation }] = await Promise.all([
 				pdf.getPage(start),
 				import("./book-navigation"),
@@ -319,13 +322,29 @@ export class Reader {
 			window.addEventListener("pagehide", this.#onPageHide);
 			this.#resize.observe(this.#scroll);
 			this.#resize.observe(this.#header, { box: "border-box" });
-			if (start !== this.book.progress?.page) {
+			if (this.visit) this.#beginVisit(this.visit, this.#navigation);
+			else if (start !== this.book.progress?.page)
 				this.#remember({ page: start, total: pdf.numPages });
-			}
 			this.#onViewport();
 		} catch {
 			this.#showUnavailable();
 		}
+	}
+
+	#beginVisit({ find }: Visit, navigation: BookNavigation): void {
+		const saved = this.book.progress?.page;
+		if (saved && saved !== this.#active) {
+			const button = element("button", "book-action book-return");
+			button.type = "button";
+			button.append(icon("arrow-left"), `Return to page ${saved}`);
+			button.addEventListener("click", () => {
+				this.#goToPage(saved);
+				this.#setControls("hidden");
+				this.#scroll.focus({ preventScroll: true });
+			});
+			navigation.tools.append(button);
+		}
+		if (find) navigation.cite(find);
 	}
 
 	#setControls(controls: ReaderControls): void {
@@ -480,8 +499,11 @@ export class Reader {
 				" ",
 			].includes(event.key) &&
 			event.target === this.#scroll
-		)
+		) {
 			this.#resumeScrollTracking();
+			// WebKit returns to the page start if snapping resumes during a keyboard scroll.
+			this.#resumeSnapping();
+		}
 		if (["+", "=", "-", "0"].includes(event.key)) {
 			event.preventDefault();
 			if (event.key === "0") this.#zoom.reset();
@@ -496,14 +518,15 @@ export class Reader {
 
 	close(): { position: Position | null; saved: Promise<void> } {
 		const pdf = this.#document;
-		const position = pdf
-			? {
-					page: this.#activeIndex(this.#scroll.scrollTop) + 1,
-					total: pdf.numPages,
-				}
-			: this.book.progress;
-		if (pdf && position && position.page !== this.#active)
-			this.#pending = position;
+		const reached = pdf && {
+			page: this.#activeIndex(this.#scroll.scrollTop) + 1,
+			total: pdf.numPages,
+		};
+		if (reached && reached.page !== this.#active) {
+			this.#pending = reached;
+			this.#visiting = false;
+		}
+		const position = this.#visiting ? null : (reached ?? this.book.progress);
 		this.#closed = true;
 		this.#disconnect();
 		const saved = this.#write();
@@ -586,14 +609,7 @@ export class Reader {
 		}
 		if (top !== this.#scrollTop) {
 			this.#positionedPage = null;
-			if (
-				area &&
-				this.#scroll.classList.contains("reader-scroll--free-pan") &&
-				!this.#zoom.moving &&
-				this.#zoom.scale === 1 &&
-				(window.visualViewport?.scale ?? 1) === 1
-			)
-				this.#scroll.classList.remove("reader-scroll--free-pan");
+			this.#resumeSnapping();
 			window.clearTimeout(this.#scrollTimer);
 			this.#scrollTimer = window.setTimeout(() => {
 				this.#scrollTimer = 0;
@@ -603,6 +619,17 @@ export class Reader {
 		this.#scrollTop = top;
 		this.#requestLayout();
 	};
+
+	#resumeSnapping(): void {
+		if (
+			this.#area &&
+			!this.#zoom.moving &&
+			this.#zoom.scale === 1 &&
+			(window.visualViewport?.scale ?? 1) === 1
+		)
+			this.#scroll.classList.remove("reader-scroll--free-pan");
+	}
+
 	#onPageHide = (): void => {
 		void this.#write();
 	};
@@ -1059,6 +1086,7 @@ export class Reader {
 	}
 
 	#remember(position: Position): void {
+		this.#visiting = false;
 		this.#pending = position;
 		window.clearTimeout(this.#saveTimer);
 		this.#saveTimer = window.setTimeout(() => {

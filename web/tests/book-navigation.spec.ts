@@ -386,7 +386,7 @@ test("resumes the linked page when the last page shares the viewport", async ({
 	);
 });
 
-test("searches a copy-restricted book by position without serving its page text", async ({
+test("serves and searches the prepared text of a copy-restricted book", async ({
 	page,
 }) => {
 	const pdf = await readFile(new URL("./copy-restricted.pdf", import.meta.url));
@@ -394,28 +394,15 @@ test("searches a copy-restricted book by position without serving its page text"
 		["Restricted"],
 		async (url) => {
 			const id = await firstBookId(page.request, url);
-			const base = `${url}/api/books/${id}`;
+			const text = `${url}/api/books/${id}/text`;
 			await expect
-				.poll(async () => (await page.request.head(`${base}/text`)).status())
-				.toBe(204);
-			expect(
-				(await (await page.request.get(`${base}/text`)).body()).length,
-			).toBe(0);
-			const positions = await page.request.post(`${base}/matches`, {
-				data: { query: "日本語" },
-			});
-			expect(positions.status()).toBe(200);
-			expect(await positions.json()).toEqual({
-				pages: 3,
-				hits: [
-					[1, 0, 3],
-					[2, 11, 3],
-				],
-			});
-			let queries = 0;
-			page.on("request", (request) => {
-				if (request.url().endsWith("/matches")) queries++;
-			});
+				.poll(async () => (await page.request.head(text)).status())
+				.toBe(200);
+			const payload = JSON.parse(
+				gunzipSync(await (await page.request.get(text)).body()).toString(),
+			);
+			expect(payload.pages).toHaveLength(3);
+			expect(payload.pages[0]).toContain("日本");
 			await openBook(page, url);
 			await page.keyboard.press("Control+f");
 			const input = page.getByRole("searchbox", { name: "Find in book" });
@@ -430,7 +417,6 @@ test("searches a copy-restricted book by position without serving its page text"
 			await expect(page.locator(".page-text mark")).toHaveText("日本語");
 			await input.press("Shift+Enter");
 			await expect(page.getByText("1 of 2 matches")).toBeVisible();
-			expect(queries).toBe(1);
 			await input.fill("absent");
 			await expect(page.getByText("No matches", { exact: true })).toBeVisible();
 		},
@@ -471,7 +457,7 @@ test("invalidates prepared text when a PDF is replaced", async ({
 			readOnly: true,
 		});
 		try {
-			expect(db.prepare("SELECT book FROM prepared_pages").all()).toEqual([
+			expect(db.prepare("SELECT book FROM book_pages").all()).toEqual([
 				{ book: replacement },
 			]);
 		} finally {

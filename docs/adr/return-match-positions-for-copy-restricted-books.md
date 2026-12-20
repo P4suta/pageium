@@ -1,6 +1,6 @@
 ---
 date: 2026-11-21
-status: accepted
+status: superseded
 ---
 
 # Return match positions for copy-restricted books
@@ -25,6 +25,7 @@ Searching the original on the device preserves navigation but repeats text extra
 
 Each new query in a restricted book takes one server round trip.
 Keep password-required books outside the cache.
+[Text for every readable book](serve-prepared-text-for-every-readable-book.md) supersedes this exception.
 Revisit worker capacity if concurrent searches spend most of their time in the queue.
 
 ## Confirmation
