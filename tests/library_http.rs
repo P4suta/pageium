@@ -201,6 +201,7 @@ async fn browses_scanned_folders_and_searches_only_the_selected_branch() -> Resu
 #[derive(Deserialize)]
 struct PassagesPage {
     hits: Vec<PassageHit>,
+    related: bool,
     page: usize,
     pages: usize,
     total: usize,
@@ -225,7 +226,8 @@ for await (const line of createInterface({ input: process.stdin })) {
         Array.from({ length: 20 }, (_, index) => ({ book, page: index + 1, before: "", match: query, after: "" })));
     const hits = found.slice(offset, offset + limit);
     if (query === "removed") hits[0].book = "removed";
-    process.stdout.write(`${JSON.stringify({ searched: 1, total: found.length, hits })}\n`);
+    const related = query === "question";
+    process.stdout.write(`${JSON.stringify({ searched: 1, total: found.length, related, hits })}\n`);
 }
 "#;
 
@@ -267,6 +269,8 @@ async fn finds_passages_in_the_selected_branch_and_pages_through_them() -> Resul
     let first = passages_page(app, "q=%20sea%20").await?;
     assert_eq!((first.page, first.pages, first.total), (1, 2, 60));
     assert_eq!((first.searched, first.books), (1, 3));
+    assert!(!first.related);
+    assert!(passages_page(app, "q=question").await?.related);
     assert_eq!(first.hits.len(), 30);
     let hit = &first.hits[0];
     assert_eq!((hit.title.as_str(), hit.page), ("Alpha", 1));

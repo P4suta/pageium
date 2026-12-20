@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    ffi::OsString,
     fs::File,
     path::{Path, PathBuf},
     process::Stdio,
@@ -26,8 +27,14 @@ use crate::{
 pub(crate) struct BookText {
     database: Arc<Database>,
     worker: OnceCell<watch::Sender<Arc<Catalog>>>,
-    extractor: PathBuf,
+    scripts: Arc<Scripts>,
     pub(crate) library: LibrarySearch,
+}
+
+struct Scripts {
+    extract: PathBuf,
+    embed: PathBuf,
+    arguments: Vec<OsString>,
 }
 
 impl BookText {
@@ -41,11 +48,22 @@ impl BookText {
              DROP TABLE IF EXISTS prepared_pages;
              COMMIT;",
         )?;
+        let script = |name| web.join("../src").join(name);
+        let arguments = vec![
+            path.into(),
+            revision().into(),
+            state.join("embedded-pages.sqlite3").into(),
+            state.join("semantic").into(),
+        ];
         Ok(Self {
             database: Arc::new(database),
             worker: OnceCell::new(),
-            extractor: web.join("../src/prepare-book-text.mts"),
-            library: LibrarySearch::new(web.join("../src/search-library.mts"), path, revision()),
+            library: LibrarySearch::new(script("search-library.mts"), arguments.clone()),
+            scripts: Arc::new(Scripts {
+                extract: script("prepare-book-text.mts"),
+                embed: script("embed-library.mts"),
+                arguments,
+            }),
         })
     }
 
@@ -57,7 +75,7 @@ impl BookText {
                 tokio::spawn(prepare_library(
                     Arc::clone(&self.database),
                     source,
-                    self.extractor.clone(),
+                    Arc::clone(&self.scripts),
                     queue,
                 ));
                 sender
@@ -84,7 +102,7 @@ impl BookText {
 async fn prepare_library(
     db: Arc<Database>,
     source: Arc<Source>,
-    extractor: PathBuf,
+    scripts: Arc<Scripts>,
     mut queue: watch::Receiver<Arc<Catalog>>,
 ) {
     while queue.changed().await.is_ok() {
@@ -96,19 +114,45 @@ async fn prepare_library(
             tracing::warn!("Book text cache unavailable");
             continue;
         };
+        let mut complete = true;
         for (id, book) in books {
             if !matches!(queue.has_changed(), Ok(false)) {
                 break;
             }
             if !known.contains(id)
-                && prepare_book(&db, &source, &extractor, id, book)
+                && prepare_book(&db, &source, &scripts.extract, id, book)
                     .await
                     .is_err()
             {
                 tracing::warn!("Book text preparation unavailable");
+                complete = false;
+            }
+        }
+        let mut next = queue.clone();
+        tokio::select! {
+            biased;
+            _ = next.changed() => {}
+            embedded = embed_pages(&scripts, complete) => if embedded.is_err() {
+                tracing::warn!("Page embedding unavailable");
             }
         }
     }
+}
+
+async fn embed_pages(scripts: &Scripts, complete: bool) -> Result<()> {
+    let status = Command::new("node")
+        .arg("--max-old-space-size=1024")
+        .arg(&scripts.embed)
+        .args(&scripts.arguments)
+        .arg(if complete { "complete" } else { "partial" })
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status()
+        .await?;
+    anyhow::ensure!(status.success(), "Incomplete page embeddings");
+    Ok(())
 }
 
 async fn prepare_book(
@@ -224,6 +268,49 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(tables, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn embeds_pages_after_each_preparation_and_restarts_for_a_new_catalog() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = |name: &str| root.path().join(name);
+        for name in ["books", "web", "src"] {
+            std::fs::create_dir(path(name))?;
+        }
+        std::fs::write(path("src/prepare-book-text.mts"), "process.exit(1);")?;
+        std::fs::write(
+            path("src/embed-library.mts"),
+            r#"
+import { appendFileSync } from "node:fs";
+const [model, scope] = process.argv.slice(5);
+appendFileSync(`${model}.log`, `${scope}\n`);
+if (scope === "partial") setInterval(() => {}, 1000);
+"#,
+        )?;
+        std::fs::write(path("books/Unreadable.pdf"), "")?;
+        let source = Arc::new(Source {
+            books: path("books"),
+            smb_mount: None,
+        });
+        let text = BookText::open(root.path(), &path("web"))?;
+        let reaches = async |expected: &str| {
+            timeout(Duration::from_secs(20), async {
+                while std::fs::read_to_string(path("semantic.log")).unwrap_or_default() != expected
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+        };
+
+        text.prepare(Arc::clone(&source), Arc::new(source.index()?))
+            .await;
+        reaches("partial\n").await?;
+        std::fs::remove_file(path("books/Unreadable.pdf"))?;
+        text.prepare(Arc::clone(&source), Arc::new(source.index()?))
+            .await;
+        reaches("partial\ncomplete\n").await?;
         Ok(())
     }
 }

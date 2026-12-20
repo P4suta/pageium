@@ -141,6 +141,66 @@ test("finds Japanese text in a copy-restricted book on a narrow screen", async (
 	);
 });
 
+test("labels related pages and opens one without a text search", async ({
+	page,
+}) => {
+	await withLibrary(
+		["Atlas"],
+		async (url) => {
+			const book = await firstBookId(page.request, url);
+			await page.route("**/api/library/passages?*", (route) =>
+				route.fulfill({
+					json: {
+						hits: [7, 3].map((number) => ({
+							book,
+							title: "Atlas",
+							folder: "",
+							page: number,
+							before: `Closest text on page ${number}`,
+							match: "",
+							after: "",
+						})),
+						related: true,
+						searched: 1,
+						books: 1,
+						page: 1,
+						pages: 1,
+						total: 2,
+					},
+				}),
+			);
+			await page.goto(`${url}/#folder=&q=how+do+I+leave`);
+			const related = page.getByRole("region", { name: "Related pages" });
+			await expect(related.getByRole("status")).toHaveText(
+				"No page has these words. 2 related pages · 1 of 1 books searchable",
+			);
+			await expect(related.getByRole("link")).toHaveText([
+				/Page 7.*Closest text on page 7/,
+				/Page 3.*Closest text on page 3/,
+			]);
+			await expect(related.locator("mark")).toHaveCount(0);
+			await page.getByRole("button", { name: "2 related pages" }).click();
+			await expect(
+				related.getByRole("heading", { name: "Related pages" }),
+			).toBeFocused();
+			await related.getByRole("link").first().click();
+			await expect(page.locator(".page-position")).toHaveText("Page 7 of 12");
+			await expect(
+				page.getByRole("searchbox", { name: "Find in book" }),
+			).toBeHidden();
+
+			await page.goBack();
+			await page.unroute("**/api/library/passages?*");
+			await page.route("**/api/library/passages?*", (route) => route.abort());
+			await page.getByRole("searchbox", { name: "Search books" }).fill("text");
+			await expect(
+				page.getByRole("region", { name: "In the books" }).getByRole("status"),
+			).toHaveText("The books could not be searched.");
+		},
+		fixturePdf({ pages: 12, pagePadding: 0 }),
+	);
+});
+
 test("retries a failed search and lists further pages", async ({ page }) => {
 	await withLibrary(
 		["Atlas"],

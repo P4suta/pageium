@@ -69,7 +69,7 @@ function joinLines(text: string): string {
 		.replace(/\s+/gu, " ");
 }
 
-export function passageAt(text: string, terms: Terms): Passage {
+export function passageAt(text: string, terms: Terms | null): Passage {
 	let folded = "";
 	const visible: { index: number; offset: number }[] = [];
 	for (const { segment, index } of clusters.segment(text)) {
@@ -79,7 +79,7 @@ export function passageAt(text: string, terms: Terms): Passage {
 		folded += part;
 	}
 	const indexOf = (cluster: number) => visible[cluster]?.index ?? text.length;
-	const found = findTerm(folded, terms) ?? { start: 0, end: 0 };
+	const found = (terms && findTerm(folded, terms)) ?? { start: 0, end: 0 };
 	const first = Math.max(
 		0,
 		visible.findLastIndex(({ offset }) => offset <= found.start),

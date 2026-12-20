@@ -1,5 +1,7 @@
 set positional-arguments
 export PLAYWRIGHT_BROWSERS_PATH := justfile_directory() / ".local/playwright"
+# Skip the CUDA libraries that the runtime otherwise downloads on x64 Linux.
+export ONNXRUNTIME_NODE_INSTALL := "skip"
 
 default:
     @just --list

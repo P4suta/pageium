@@ -165,6 +165,7 @@ export interface Passages {
 	page: number;
 	pages: number;
 	total: number;
+	related: boolean;
 	searched: number;
 	books: number;
 }
@@ -188,6 +189,7 @@ function isPassages(value: unknown): value is Passages {
 		isPage(value.page) &&
 		isPage(value.pages) &&
 		isCount(value.total) &&
+		typeof value.related === "boolean" &&
 		isCount(value.searched) &&
 		isCount(value.books)
 	);

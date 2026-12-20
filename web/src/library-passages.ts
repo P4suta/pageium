@@ -2,14 +2,14 @@ import { getPassages, type PassageHit, type Passages } from "./api";
 import { element, icon } from "./dom";
 import { type ShelfLocation, shelfHref } from "./location";
 
-function pageCount(total: number): string {
-	return total === 1 ? "1 page" : `${total.toLocaleString()} pages`;
+function pageCount(total: number, kind = ""): string {
+	return `${total.toLocaleString()} ${kind}${total === 1 ? "page" : "pages"}`;
 }
 
 export class LibraryPassages {
 	readonly view = element("section", "passages");
 	readonly jump = element("button", "shelf-more passages-jump");
-	readonly #heading = element("h2", "passages-heading", "In the books");
+	readonly #heading = element("h2", "passages-heading");
 	readonly #status = element("p", "passages-status");
 	readonly #list = element("ol", "passages-list");
 	readonly #more = element("button", "shelf-more");
@@ -51,6 +51,7 @@ export class LibraryPassages {
 		this.#loaded = null;
 		this.#opened = null;
 		this.#list.replaceChildren();
+		this.#heading.textContent = "In the books";
 		this.view.hidden = this.#more.hidden = this.jump.hidden = true;
 	}
 
@@ -81,12 +82,20 @@ export class LibraryPassages {
 	}
 
 	#accept(passages: Passages): void {
-		const { hits, page, pages, total, searched, books } = passages;
+		const { hits, page, pages, total, related, searched, books } = passages;
 		this.#loaded = passages;
 		const items = hits.map((hit) => this.#item(hit));
 		this.#list.append(...items);
-		this.#status.textContent = `${total ? pageCount(total) : "No matching pages"} · ${searched.toLocaleString()} of ${books.toLocaleString()} books searchable`;
-		this.jump.textContent = `${pageCount(total)} in the books`;
+		if (related) this.#heading.textContent = "Related pages";
+		const found = related
+			? `No page has these words. ${pageCount(total, "related ")}`
+			: total
+				? pageCount(total)
+				: "No matching pages";
+		this.#status.textContent = `${found} · ${searched.toLocaleString()} of ${books.toLocaleString()} books searchable`;
+		this.jump.textContent = related
+			? pageCount(total, "related ")
+			: `${pageCount(total)} in the books`;
 		this.jump.hidden = !total;
 		this.#moreLabel.textContent = "Show more pages";
 		this.#more.hidden = page >= pages;
@@ -105,7 +114,9 @@ export class LibraryPassages {
 			this.#opened = link;
 		});
 		const text = element("p", "passage-text");
-		text.append(hit.before, element("mark", undefined, hit.match), hit.after);
+		text.append(hit.before);
+		if (hit.match)
+			text.append(element("mark", undefined, hit.match), hit.after);
 		link.append(
 			element("strong", "book-title", hit.title),
 			element(

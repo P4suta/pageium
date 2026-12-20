@@ -29,7 +29,7 @@ findmnt --mountpoint /srv/pageium/books --output TARGET,FSTYPE,VFS-OPTIONS
 ## Start the container
 
 Build the image for ARM64 and tag it `localhost/pageium:local` in the Pi app account's Podman image store.
-The image includes the web assets, Poppler, and fallback fonts for Latin and East Asian text.
+The image includes the web assets, Poppler, an inference runtime, and fallback fonts for Latin and East Asian text.
 
 ```sh
 podman build --platform linux/arm64 --tag localhost/pageium:local --file Containerfile .
@@ -65,6 +65,29 @@ The state directory holds reading history in `progress.sqlite3` and up to 32 MiB
 Zoom in to eight times the fitted size with a desktop trackpad pinch, the Zoom in button, or the plus key.
 The minus key zooms out and the zero key resets the zoom level.
 To stop the service while keeping the reading history, run `systemctl --user stop pageium.service`.
+
+## Find related pages
+
+When no page contains the search text, Pageium can list the pages closest to it in meaning.
+Enclose a phrase in quotation marks to search only for that phrase.
+Related pages need a 135 MB language model in the state directory.
+
+```sh
+mkdir -p ~/.local/share/pageium/state/semantic
+cd ~/.local/share/pageium/state/semantic
+model=https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78
+curl -fL -o tokenizer.json "$model/tokenizer.json"
+curl -fL -o tokenizer_config.json "$model/tokenizer_config.json"
+curl -fL -o model.onnx "$model/onnx/model_quantized.onnx"
+chmod 0644 tokenizer.json tokenizer_config.json model.onnx
+```
+
+Pageium checks the SHA-256 digest of each file before using it.
+Select **Rescan library** to start embedding the prepared pages.
+The server embeds them at low priority and stores the result in `embedded-pages.sqlite3`.
+Later scans embed only pages with new text.
+The first question after a start waits for the model to load.
+[Multilingual E5 small](https://huggingface.co/intfloat/multilingual-e5-small)
 
 ## Upgrade and roll back
 

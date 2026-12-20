@@ -63,9 +63,11 @@ test("follows books that the server prepares, replaces, and removes", async () =
 	store("stale", "previous", ["公開鍵の失効"]);
 	store("locked", "current", null);
 	db.exec("INSERT INTO book_pages VALUES('damaged', 'current', x'1f8b')");
-	const child = spawn(process.execPath, [script, path, "current"], {
-		stdio: ["pipe", "pipe", "ignore"],
-	});
+	const child = spawn(
+		process.execPath,
+		[script, path, "current", join(root, "pages"), join(root, "model")],
+		{ stdio: ["pipe", "pipe", "ignore"] },
+	);
 	const lines = createInterface({ input: child.stdout })[
 		Symbol.asyncIterator
 	]();
@@ -79,6 +81,7 @@ test("follows books that the server prepares, replaces, and removes", async () =
 		assert.deepEqual(await ask(query), {
 			searched: 1,
 			total: 1,
+			related: false,
 			hits: [
 				{ book: "kept", page: 1, before: "", match: "公開鍵", after: "の配布" },
 			],
@@ -96,6 +99,12 @@ test("follows books that the server prepares, replaces, and removes", async () =
 				["added", 2],
 			],
 		);
+		assert.deepEqual(await ask({ ...query, query: "鍵をどう配るか" }), {
+			searched: 2,
+			total: 0,
+			related: false,
+			hits: [],
+		});
 		assert.equal(await ask({ query: "公開鍵" }), null);
 		db.exec("DELETE FROM book_pages WHERE book='kept'");
 		assert.equal((await ask(query)).total, 1);
