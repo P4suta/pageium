@@ -84,6 +84,20 @@ impl BookText {
         sender.send_replace(catalog);
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_preparing(&self) -> bool {
+        self.worker.initialized()
+    }
+
+    pub(crate) async fn prepare_now(
+        &self,
+        source: &Arc<Source>,
+        catalog: Arc<Catalog>,
+    ) -> Result<usize> {
+        let (_open, queue) = watch::channel(Arc::clone(&catalog));
+        prepare_catalog(&self.database, source, &self.scripts, catalog, queue).await
+    }
+
     pub(crate) async fn get(&self, id: String) -> Result<Option<Bytes>> {
         self.database
             .query(move |db| {

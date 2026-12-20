@@ -310,6 +310,43 @@ async fn finds_passages_in_the_selected_branch_and_pages_through_them() -> Resul
 }
 
 #[tokio::test]
+async fn prepares_every_new_book_in_one_run() -> Result<()> {
+    let fixture = Fixture::empty()?;
+    let path = |name: &str| fixture.directory.path().join(name);
+    fs::create_dir(path("src"))?;
+    fs::write(
+        path("src/prepare-book-text.mts"),
+        r#"
+import { appendFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+appendFileSync(`${import.meta.dirname}/runs`, "text ");
+process.stdout.write(gzipSync("{}"));
+"#,
+    )?;
+    fs::write(
+        path("src/embed-library.mts"),
+        r#"
+import { appendFileSync } from "node:fs";
+appendFileSync(`${import.meta.dirname}/runs`, `${process.argv[6]} `);
+"#,
+    )?;
+    assert!(fixture.app.prepare().await.is_err(), "no books to prepare");
+
+    fs::write(path("books/First.pdf"), PDF)?;
+    assert_eq!(fixture.app.prepare().await?, 0);
+    fs::write(path("books/Second.pdf"), PDF)?;
+    assert_eq!(fixture.app.prepare().await?, 0);
+    assert_eq!(
+        fs::read_to_string(path("src/runs"))?,
+        "text complete text complete "
+    );
+
+    fs::write(path("src/embed-library.mts"), "process.exit(1);")?;
+    assert!(fixture.app.prepare().await.is_err(), "failed embedding");
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_across_folders_and_books_without_repeating_either() -> Result<()> {
     let fixture = Fixture::empty()?;
     let root = fixture.directory.path().join("books");
