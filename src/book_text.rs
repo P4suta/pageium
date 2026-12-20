@@ -184,12 +184,20 @@ async fn store(db: &Database, id: String, body: Option<Vec<u8>>) -> Result<()> {
     .await
 }
 
+fn text_revision(script: &[u8], package: &str) -> String {
+    let package: serde_json::Value = serde_json::from_str(package).unwrap_or_default();
+    let mut hash = Sha256::new();
+    hash.update(script);
+    hash.update(package["dependencies"]["pdfjs-dist"].to_string());
+    format!("{:x}", hash.finalize())
+}
+
 fn revision() -> &'static str {
     static REVISION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let mut hash = Sha256::new();
-        hash.update(include_bytes!("../web/src/prepare-book-text.mts"));
-        hash.update(include_bytes!("../web/package.json"));
-        format!("{:x}", hash.finalize())
+        text_revision(
+            include_bytes!("../web/src/prepare-book-text.mts"),
+            include_str!("../web/package.json"),
+        )
     });
     &REVISION
 }
@@ -241,6 +249,28 @@ async fn extract(extractor: &Path, file: File) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_prepared_text_until_the_script_or_the_pdf_library_changes() {
+        let package = |pdf: &str, bundler: &str| {
+            format!(
+                r#"{{"dependencies":{{"pdfjs-dist":"{pdf}"}},"devDependencies":{{"vite":"{bundler}"}}}}"#
+            )
+        };
+        let stored = text_revision(b"extract", &package("6.5.438", "8.0.0"));
+        assert_eq!(
+            text_revision(b"extract", &package("6.5.438", "8.1.0")),
+            stored
+        );
+        assert_ne!(
+            text_revision(b"extract", &package("6.6.0", "8.0.0")),
+            stored
+        );
+        assert_ne!(
+            text_revision(b"changed", &package("6.5.438", "8.0.0")),
+            stored
+        );
+    }
 
     #[tokio::test]
     async fn stores_text_in_a_library_prepared_by_the_previous_release() -> Result<()> {
