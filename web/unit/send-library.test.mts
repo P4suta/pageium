@@ -38,6 +38,7 @@ test("sends the prepared library without the reading positions", () => {
 	assert.deepEqual(
 		copy?.split(";").filter((argument) => /^[^-].*\//.test(argument)),
 		[
+			".local/prepared/page-images.sqlite3",
 			".local/prepared/book-text.sqlite3",
 			".local/prepared/embedded-pages.sqlite3",
 			".local/prepared/semantic",
