@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::body::Bytes;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -84,6 +84,20 @@ impl BookText {
         sender.send_replace(catalog);
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_preparing(&self) -> bool {
+        self.worker.initialized()
+    }
+
+    pub(crate) async fn prepare_now(
+        &self,
+        source: &Arc<Source>,
+        catalog: Arc<Catalog>,
+    ) -> Result<usize> {
+        let (_open, queue) = watch::channel(Arc::clone(&catalog));
+        prepare_catalog(&self.database, source, &self.scripts, catalog, queue).await
+    }
+
     pub(crate) async fn get(&self, id: String) -> Result<Option<Bytes>> {
         self.database
             .query(move |db| {
@@ -107,36 +121,47 @@ async fn prepare_library(
 ) {
     while queue.changed().await.is_ok() {
         let catalog = Arc::clone(&queue.borrow_and_update());
-        let Catalog::Ready { books, .. } = catalog.as_ref() else {
-            continue;
-        };
-        let Ok(known) = retain_current(&db, Arc::clone(&catalog)).await else {
-            tracing::warn!("Book text cache unavailable");
-            continue;
-        };
-        let mut complete = true;
-        for (id, book) in books {
-            if !matches!(queue.has_changed(), Ok(false)) {
-                break;
-            }
-            if !known.contains(id)
-                && prepare_book(&db, &source, &scripts.extract, id, book)
-                    .await
-                    .is_err()
-            {
-                tracing::warn!("Book text preparation unavailable");
-                complete = false;
-            }
-        }
-        let mut next = queue.clone();
-        tokio::select! {
-            biased;
-            _ = next.changed() => {}
-            embedded = embed_pages(&scripts, complete) => if embedded.is_err() {
-                tracing::warn!("Page embedding unavailable");
-            }
+        if let Err(error) = prepare_catalog(&db, &source, &scripts, catalog, queue.clone()).await {
+            tracing::warn!("{error}");
         }
     }
+}
+
+async fn prepare_catalog(
+    db: &Database,
+    source: &Arc<Source>,
+    scripts: &Scripts,
+    catalog: Arc<Catalog>,
+    mut queue: watch::Receiver<Arc<Catalog>>,
+) -> Result<usize> {
+    let Catalog::Ready { books, .. } = catalog.as_ref() else {
+        return Ok(0);
+    };
+    let known = retain_current(db, Arc::clone(&catalog))
+        .await
+        .context("Book text cache unavailable")?;
+    let mut unreadable = 0;
+    for (id, book) in books {
+        if !matches!(queue.has_changed(), Ok(false)) {
+            break;
+        }
+        if !known.contains(id)
+            && prepare_book(db, source, &scripts.extract, id, book)
+                .await
+                .is_err()
+        {
+            tracing::warn!("Book text preparation unavailable");
+            unreadable += 1;
+        }
+    }
+    tokio::select! {
+        biased;
+        _ = queue.changed() => {}
+        embedded = embed_pages(scripts, unreadable == 0) => {
+            embedded.context("Page embedding unavailable")?;
+        }
+    }
+    Ok(unreadable)
 }
 
 async fn embed_pages(scripts: &Scripts, complete: bool) -> Result<()> {
@@ -184,12 +209,20 @@ async fn store(db: &Database, id: String, body: Option<Vec<u8>>) -> Result<()> {
     .await
 }
 
+fn text_revision(script: &[u8], package: &str) -> String {
+    let package: serde_json::Value = serde_json::from_str(package).unwrap_or_default();
+    let mut hash = Sha256::new();
+    hash.update(script);
+    hash.update(package["dependencies"]["pdfjs-dist"].to_string());
+    format!("{:x}", hash.finalize())
+}
+
 fn revision() -> &'static str {
     static REVISION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let mut hash = Sha256::new();
-        hash.update(include_bytes!("../web/src/prepare-book-text.mts"));
-        hash.update(include_bytes!("../web/package.json"));
-        format!("{:x}", hash.finalize())
+        text_revision(
+            include_bytes!("../web/src/prepare-book-text.mts"),
+            include_str!("../web/package.json"),
+        )
     });
     &REVISION
 }
@@ -241,6 +274,28 @@ async fn extract(extractor: &Path, file: File) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_prepared_text_until_the_script_or_the_pdf_library_changes() {
+        let package = |pdf: &str, bundler: &str| {
+            format!(
+                r#"{{"dependencies":{{"pdfjs-dist":"{pdf}"}},"devDependencies":{{"vite":"{bundler}"}}}}"#
+            )
+        };
+        let stored = text_revision(b"extract", &package("6.5.438", "8.0.0"));
+        assert_eq!(
+            text_revision(b"extract", &package("6.5.438", "8.1.0")),
+            stored
+        );
+        assert_ne!(
+            text_revision(b"extract", &package("6.6.0", "8.0.0")),
+            stored
+        );
+        assert_ne!(
+            text_revision(b"changed", &package("6.5.438", "8.0.0")),
+            stored
+        );
+    }
 
     #[tokio::test]
     async fn stores_text_in_a_library_prepared_by_the_previous_release() -> Result<()> {

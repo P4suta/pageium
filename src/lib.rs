@@ -40,6 +40,7 @@ struct Service {
     progress: Store,
     previews: previews::Previews,
     book_text: Option<book_text::BookText>,
+    prepares_text: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,10 @@ enum ScanOutcome {
 
 impl Pageium {
     pub fn open(paths: Paths) -> Result<Self> {
+        Self::create(paths, true)
+    }
+
+    fn create(paths: Paths, prepares_text: bool) -> Result<Self> {
         let books = resolve_path(&std::path::absolute(paths.books)?)?;
         let state = resolve_path(&std::path::absolute(paths.state)?)?;
         let smb_mount = paths
@@ -83,13 +88,37 @@ impl Pageium {
                 book_text: book_text::BookText::open(&state, &paths.web)
                     .inspect_err(|_| tracing::warn!("Book text cache unavailable"))
                     .ok(),
+                prepares_text,
             }),
             web: paths.web,
         })
     }
 
+    /// Opens a library whose text and embeddings another computer prepares.
+    pub fn open_prepared(paths: Paths) -> Result<Self> {
+        Self::create(paths, false)
+    }
+
     pub async fn refresh(&self) {
         self.state.refresh().await;
+    }
+
+    /// Prepares the text and embeddings of every book and returns the number of unreadable books.
+    pub async fn prepare(&self) -> Result<usize> {
+        let source = Arc::clone(&self.state.source);
+        let catalog = tokio::task::spawn_blocking(move || source.index())
+            .await?
+            .context("Scan the books directory")?;
+        ensure!(
+            matches!(&catalog, Catalog::Ready { books, .. } if !books.is_empty()),
+            "The books directory has no PDFs"
+        );
+        self.state
+            .book_text
+            .as_ref()
+            .context("Open the book text database")?
+            .prepare_now(&self.state.source, Arc::new(catalog))
+            .await
     }
 
     pub fn router(&self) -> Router {
@@ -144,7 +173,8 @@ impl Service {
             }
         };
         let catalog = Arc::new(catalog);
-        if matches!(catalog.as_ref(), Catalog::Ready { .. })
+        if self.prepares_text
+            && matches!(catalog.as_ref(), Catalog::Ready { .. })
             && let Some(text) = &self.book_text
         {
             text.prepare(Arc::clone(&self.source), Arc::clone(&catalog))
@@ -182,6 +212,27 @@ fn resolve_path(path: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn leaves_preparation_to_another_computer_when_asked() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("books"))?;
+        let paths = || Paths {
+            books: root.path().join("books"),
+            state: root.path().join("state"),
+            web: root.path().join("web"),
+            smb_mount: None,
+        };
+        for (app, prepares) in [
+            (Pageium::open(paths())?, true),
+            (Pageium::open_prepared(paths())?, false),
+        ] {
+            assert_eq!(app.state.refresh().await, ScanOutcome::Ready);
+            let text = app.state.book_text.as_ref().context("Open book text")?;
+            assert_eq!(text.is_preparing(), prepares);
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn shares_an_active_scan_after_the_first_request_disconnects() -> Result<()> {
