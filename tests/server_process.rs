@@ -75,7 +75,7 @@ trailer<</Root 1 0 R>>
     assert!(prepare()?.success());
     let images = rusqlite::Connection::open(path("state/page-images.sqlite3"))?;
     let pages = images
-        .prepare("SELECT page FROM previews WHERE substr(jpeg, 1, 2)=x'ffd8'")?
+        .prepare("SELECT page FROM previews WHERE substr(jpeg, 1, 2)=x'ffd8' ORDER BY page")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<i64>, _>>()?;
     assert_eq!(pages, [1, 2]);
