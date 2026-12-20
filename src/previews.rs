@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub(crate) struct Previews {
+    prepared: Option<Database>,
     cache: Option<Database>,
     renderer: Mutex<()>,
 }
@@ -18,37 +19,41 @@ const CACHE_BYTES: i64 = 32 * 1024 * 1024;
 
 impl Previews {
     pub(crate) fn open(state: &Path) -> Self {
-        let cache = Database::open(
-            &state.join("previews.sqlite3"),
-            "CREATE TABLE IF NOT EXISTS previews (book TEXT NOT NULL, page INTEGER NOT NULL,
-             jpeg BLOB NOT NULL, UNIQUE(book, page)) STRICT;",
-        );
-        if cache.is_err() {
-            tracing::warn!("Preview cache unavailable");
-        }
+        let open = |name| {
+            Database::open(
+                &state.join(name),
+                "CREATE TABLE IF NOT EXISTS previews (book TEXT NOT NULL, page INTEGER NOT NULL,
+                 jpeg BLOB NOT NULL, UNIQUE(book, page)) STRICT;",
+            )
+            .inspect_err(|_| tracing::warn!(name, "Page image database unavailable"))
+            .ok()
+        };
         Self {
-            cache: cache.ok(),
+            prepared: open("page-images.sqlite3"),
+            cache: open("previews.sqlite3"),
             renderer: Mutex::new(()),
         }
     }
 
-    async fn cached(&self, id: &str, page: i32) -> Option<Bytes> {
-        let id = id.to_owned();
-        self.cache
-            .as_ref()?
-            .query(move |db| {
-                Ok(db
-                    .query_row(
-                        "SELECT jpeg FROM previews WHERE book=?1 AND page=?2",
-                        params![id, page],
-                        |row| row.get::<_, Vec<u8>>(0),
-                    )
-                    .optional()?)
-            })
-            .await
-            .ok()
-            .flatten()
-            .map(Bytes::from)
+    async fn stored(&self, id: &str, page: i32) -> Option<Bytes> {
+        for images in [&self.prepared, &self.cache].into_iter().flatten() {
+            let id = id.to_owned();
+            let image = images
+                .query(move |db| {
+                    Ok(db
+                        .query_row(
+                            "SELECT jpeg FROM previews WHERE book=?1 AND page=?2",
+                            params![id, page],
+                            |row| row.get::<_, Vec<u8>>(0),
+                        )
+                        .optional()?)
+                })
+                .await;
+            if let Ok(Some(jpeg)) = image {
+                return Some(Bytes::from(jpeg));
+            }
+        }
+        None
     }
 
     pub(crate) async fn prepare_covers(&self, source: &Arc<Source>, covers: Vec<(String, Book)>) {
@@ -56,7 +61,7 @@ impl Previews {
             return;
         }
         for (id, book) in covers {
-            if self.cached(&id, 1).await.is_some() {
+            if self.stored(&id, 1).await.is_some() {
                 continue;
             }
             let source = Arc::clone(source);
@@ -73,12 +78,12 @@ impl Previews {
         id: String,
         page: i32,
     ) -> Result<Bytes, StatusCode> {
-        if let Some(cached) = self.cached(&id, page).await {
-            return Ok(cached);
+        if let Some(stored) = self.stored(&id, page).await {
+            return Ok(stored);
         }
         let _permit = self.renderer.lock().await;
-        if let Some(cached) = self.cached(&id, page).await {
-            return Ok(cached);
+        if let Some(stored) = self.stored(&id, page).await {
+            return Ok(stored);
         }
         let number = page.to_string();
         let mut command = Command::new("pdftoppm");

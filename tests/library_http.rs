@@ -647,6 +647,32 @@ async fn serves_a_cached_preview_only_for_the_current_book_version() -> Result<(
 }
 
 #[tokio::test]
+async fn serves_a_prepared_page_image_before_a_cached_one() -> Result<()> {
+    let fixture = Fixture::one_book().await?;
+    let id = &shelf(&fixture.app).await?.books[0].id;
+    let prepared = b"\xff\xd8prepared\xff\xd9";
+    for (database, jpeg) in [
+        ("previews.sqlite3", b"\xff\xd8cached\xff\xd9".as_slice()),
+        ("page-images.sqlite3", prepared),
+    ] {
+        let path = fixture.directory.path().join("state").join(database);
+        let db = rusqlite::Connection::open(path)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS previews(book TEXT NOT NULL, page INTEGER NOT NULL,
+             jpeg BLOB NOT NULL, UNIQUE(book, page)) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO previews(book,page,jpeg) VALUES (?1, 1, ?2)",
+            rusqlite::params![id, jpeg],
+        )?;
+    }
+    let uri = format!("/api/books/{id}/preview/1");
+    let image = request(fixture.app.router(), Method::GET, &uri, &[], Body::empty()).await?;
+    assert_eq!(body(image).await?, prepared.as_slice());
+    Ok(())
+}
+
+#[tokio::test]
 async fn book_identifiers_distinguish_paths_and_reject_stale_versions() -> Result<()> {
     let fixture = Fixture::empty()?;
     let source = fixture.directory.path().join("books");
