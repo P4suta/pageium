@@ -17,7 +17,7 @@ serve books:
 # Prepare the books here, copy the result to a server, and restart its service.
 send-library books server: build
     cargo run --locked -- --books "$1" --state .local/prepared --prepare only
-    rsync --recursive --times .local/prepared/book-text.sqlite3 .local/prepared/embedded-pages.sqlite3 .local/prepared/semantic "$2:.local/share/pageium/state/"
+    rsync --recursive --times .local/prepared/page-images.sqlite3 .local/prepared/book-text.sqlite3 .local/prepared/embedded-pages.sqlite3 .local/prepared/semantic "$2:.local/share/pageium/state/"
     ssh "$2" systemctl --user restart pageium.service
 
 browser: build

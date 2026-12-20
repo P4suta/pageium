@@ -1,7 +1,7 @@
 # Container deployment
 
 Pageium reads PDF originals from a mounted folder and stores reading positions in local SQLite.
-The server caches page previews on local storage and the browser renders the original PDF at the reading scale.
+The server keeps page images on local storage and the browser renders the original PDF at the reading scale.
 One reader on a trusted network can resume reading across browsers.
 
 ## Mount the books folder
@@ -61,7 +61,7 @@ Text search covers the books that [another computer prepared](#prepare-the-libra
 Select an ancestor in the folder path to return to it.
 Moving or renaming a PDF gives it a different reading-position identifier.
 Restart the service after replacing the host mount so the container binds the mounted share.
-The state directory holds reading history in `progress.sqlite3` and up to 32 MiB of preview images in `previews.sqlite3`.
+The state directory holds reading history in `progress.sqlite3`, prepared page images in `page-images.sqlite3`, and up to 32 MiB of other page images in `previews.sqlite3`.
 Zoom in to eight times the fitted size with a desktop trackpad pinch, the Zoom in button, or the plus key.
 The minus key zooms out and the zero key resets the zoom level.
 To stop the service while keeping the reading history, run `systemctl --user stop pageium.service`.
@@ -69,7 +69,7 @@ To stop the service while keeping the reading history, run `systemctl --user sto
 ## Prepare the library on another computer
 
 The supplied Quadlet sets `PAGEIUM_PREPARE=elsewhere`, so the Pi extracts and embeds no text.
-Use a Mac or Linux computer that can read the same books folder and open an SSH session as the Pi's app account.
+Use a Mac or Linux computer that has Poppler, can read the same books folder, and can open an SSH session as the Pi's app account.
 Check out the Pageium revision of the running image, because the server ignores text from a different extractor.
 Download the [language model](#find-related-pages), because the recipe copies it with the library.
 Pass the books folder and the SSH destination to the recipe.
@@ -78,9 +78,10 @@ Pass the books folder and the SSH destination to the recipe.
 mise x -- just send-library /path/to/books apps@raspberrypi
 ```
 
-The recipe extracts the text of each book, embeds its pages, copies the result to the Pi, and restarts the service.
+The recipe renders an image of each page, extracts and embeds the text, copies the result to the Pi, and restarts the service.
 Later runs prepare the new and changed books.
-A new book opens without preparation and joins text search after the next run.
+A new book opens without preparation, and the Pi renders its page images on demand.
+It joins text search after the next run.
 The search results report how many books text search covers.
 
 To prepare books on the Pi instead, remove `PAGEIUM_PREPARE` from the Quadlet.
