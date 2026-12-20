@@ -11,8 +11,8 @@ status: accepted
 
 ## Decision
 
-Run the same preparation once on another computer that can read the books.
-Copy its two databases to the server and restart the service.
+Run the same preparation and render every page image on another computer that can read the books.
+Copy the databases to the server and restart the service.
 Start the server with preparation turned off.
 Keep preparation after scans as the default for a single computer.
 
@@ -26,7 +26,7 @@ Preparing on the idle Pi keeps one computer, but repeats the load after PDF.js u
 
 ## Consequences
 
-A new book opens at once and joins library search after the next copy.
+The server renders the images of a new book on demand, and the book joins library search after the next copy.
 The server still embeds each question.
 Build the image and prepare the library from one revision, because a different extractor hides the text.
 Revisit the copy if a second person starts adding books.
