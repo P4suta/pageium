@@ -20,7 +20,7 @@ RUN apt-get update \
 COPY --from=server /build/target/release/pageium /usr/local/bin/pageium
 COPY --from=web /build/dist /opt/pageium/web
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
-COPY --from=web /build/src/prepare-book-text.mts /opt/pageium/src/
+COPY --from=web /build/src/prepare-book-text.mts /build/src/search-library.mts /build/src/library-text.mts /build/src/page-text.mts /opt/pageium/src/
 COPY --from=web /build/node_modules/@napi-rs /opt/pageium/node_modules/@napi-rs
 COPY --from=web /build/node_modules/pdfjs-dist/package.json /opt/pageium/node_modules/pdfjs-dist/
 COPY --from=web /build/node_modules/pdfjs-dist/legacy/build/pdf.mjs /build/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs /opt/pageium/node_modules/pdfjs-dist/legacy/build/

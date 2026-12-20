@@ -34,7 +34,8 @@ check:
     cargo clippy --locked --all-targets -- -D warnings
     cargo test --locked
     npm --prefix web run check
-    biome ci web/src web/tests web/audits web/vite.config.ts web/playwright.config.ts web/package.json web/tsconfig.json
+    node --test 'web/unit/*.test.mts'
+    biome ci web/src web/unit web/tests web/audits web/vite.config.ts web/playwright.config.ts web/package.json web/tsconfig.json
     npm --prefix web audit --audit-level=high
     gitleaks dir --redact --no-banner
 

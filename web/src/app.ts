@@ -1,6 +1,11 @@
 import { getBook, isBookId, type Position } from "./api";
 import { element, message } from "./dom";
-import { backToShelf, type ShelfLocation } from "./location";
+import {
+	backToShelf,
+	readVisit,
+	type ShelfLocation,
+	type Visit,
+} from "./location";
 import { Reader } from "./reader";
 import { Shelf } from "./shelf";
 import "./style.css";
@@ -61,6 +66,7 @@ class App {
 				key,
 				request.signal,
 				params.has("folder") ? location : undefined,
+				readVisit(params),
 			);
 		} else {
 			const book = this.#lastBook ?? undefined;
@@ -74,6 +80,7 @@ class App {
 		id: string,
 		signal: AbortSignal,
 		location?: ShelfLocation,
+		visit?: Visit,
 	): Promise<void> {
 		try {
 			const opening = this.#saving.get(id);
@@ -81,7 +88,7 @@ class App {
 			if (signal.aborted) return;
 			if (lookup.status === "scanning") {
 				this.#poll = window.setTimeout(() => {
-					void this.#loadBook(id, signal, location);
+					void this.#loadBook(id, signal, location, visit);
 				}, 550);
 				return;
 			}
@@ -98,6 +105,7 @@ class App {
 				book,
 				location ?? { folder: book.folder_id, query: "" },
 				pending?.saved,
+				visit,
 			);
 			this.#reader = reader;
 			document.title = `${book.title} · Pageium`;

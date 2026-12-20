@@ -394,6 +394,76 @@ h1:focus {
 	box-shadow: var(--card-depth);
 }
 
+.passages {
+	display: grid;
+	gap: 16px;
+	margin-block-start: 40px;
+}
+
+.passages[hidden],
+.shelf-more[hidden] {
+	display: none;
+}
+
+.passages-heading {
+	scroll-margin-block-start: 144px;
+	font-size: 24px;
+	font-weight: 600;
+	line-height: 30px;
+}
+
+.passages-heading:focus {
+	outline: none;
+}
+
+.passages-status {
+	margin-block-start: -12px;
+	font-size: 0.875rem;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+
+.passages-list {
+	display: grid;
+	gap: 16px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.passages > .shelf-more {
+	justify-self: center;
+}
+
+.passages-jump {
+	font-size: 1rem;
+}
+
+.passage {
+	display: grid;
+	gap: 4px;
+	padding: 16px 18px;
+	scroll-margin-block: 144px 12px;
+	border-radius: 22px;
+	background: var(--base);
+	box-shadow: var(--card-depth);
+}
+
+.passage-text {
+	max-inline-size: 60em;
+	margin-block-start: 4px;
+	overflow-wrap: anywhere;
+	font-size: 1rem;
+	line-height: 1.7;
+}
+
+.passage-text mark {
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--accent) 24%, transparent);
+	color: inherit;
+	font-weight: 600;
+}
+
 .cover {
 	display: grid;
 	position: relative;
@@ -743,6 +813,7 @@ h1:focus {
 
 :is(
 	.book,
+	.passage,
 	.folder-link,
 	.library-link,
 	.reader-controls-toggle,
@@ -766,6 +837,7 @@ h1:focus {
 
 	:is(
 		.book,
+		.passage,
 		.folder-link,
 		.library-link,
 		.reader-controls-toggle,

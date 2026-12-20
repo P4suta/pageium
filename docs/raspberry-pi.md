@@ -56,7 +56,8 @@ The library opens at the configured books directory and lists its folders and PD
 Create folders on the share and select **Rescan library** after adding, moving, or removing a folder or PDF.
 Each scan prepares covers for up to eight of the newest additions while the catalog remains available.
 The scan waits up to four seconds for the previews and then lets the remaining conversions finish in the background.
-Open a folder to browse its contents, or search by title or folder name within the open folder and its descendants.
+Open a folder to browse its contents, or search titles, folder names, and text within the open folder and its descendants.
+Text search covers more books as the server prepares their text after a scan.
 Select an ancestor in the folder path to return to it.
 Moving or renaming a PDF gives it a different reading-position identifier.
 Restart the service after replacing the host mount so the container binds the mounted share.

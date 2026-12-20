@@ -76,6 +76,11 @@ They replace a prepared PDF and check that the server removes its obsolete text.
 The password scenario checks that the cache excludes books that require a password.
 The copy-restriction scenario checks that the server returns the prepared text and the reader highlights its matches.
 A Rust test stores text in a database that the previous release prepared.
+
+The library search scenarios open a passage from the shelf and check its highlight, the unchanged reading position, and the way back to it.
+They keep the cited page in view when its text has no match, commit Japanese input once, and retry a failed search.
+Node tests cover folded text, quoted phrases, spelling variants, and books that the server adds, replaces, and removes.
+Rust tests abandon a query, stop the search process, and page through results within a folder.
 [PDF.js find controller](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_find_controller.js)
 
 The wheel tests approach page starts from both directions and check that the fitted reader snaps into place.
