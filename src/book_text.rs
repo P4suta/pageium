@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::body::Bytes;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -107,36 +107,47 @@ async fn prepare_library(
 ) {
     while queue.changed().await.is_ok() {
         let catalog = Arc::clone(&queue.borrow_and_update());
-        let Catalog::Ready { books, .. } = catalog.as_ref() else {
-            continue;
-        };
-        let Ok(known) = retain_current(&db, Arc::clone(&catalog)).await else {
-            tracing::warn!("Book text cache unavailable");
-            continue;
-        };
-        let mut complete = true;
-        for (id, book) in books {
-            if !matches!(queue.has_changed(), Ok(false)) {
-                break;
-            }
-            if !known.contains(id)
-                && prepare_book(&db, &source, &scripts.extract, id, book)
-                    .await
-                    .is_err()
-            {
-                tracing::warn!("Book text preparation unavailable");
-                complete = false;
-            }
-        }
-        let mut next = queue.clone();
-        tokio::select! {
-            biased;
-            _ = next.changed() => {}
-            embedded = embed_pages(&scripts, complete) => if embedded.is_err() {
-                tracing::warn!("Page embedding unavailable");
-            }
+        if let Err(error) = prepare_catalog(&db, &source, &scripts, catalog, queue.clone()).await {
+            tracing::warn!("{error}");
         }
     }
+}
+
+async fn prepare_catalog(
+    db: &Database,
+    source: &Arc<Source>,
+    scripts: &Scripts,
+    catalog: Arc<Catalog>,
+    mut queue: watch::Receiver<Arc<Catalog>>,
+) -> Result<usize> {
+    let Catalog::Ready { books, .. } = catalog.as_ref() else {
+        return Ok(0);
+    };
+    let known = retain_current(db, Arc::clone(&catalog))
+        .await
+        .context("Book text cache unavailable")?;
+    let mut unreadable = 0;
+    for (id, book) in books {
+        if !matches!(queue.has_changed(), Ok(false)) {
+            break;
+        }
+        if !known.contains(id)
+            && prepare_book(db, source, &scripts.extract, id, book)
+                .await
+                .is_err()
+        {
+            tracing::warn!("Book text preparation unavailable");
+            unreadable += 1;
+        }
+    }
+    tokio::select! {
+        biased;
+        _ = queue.changed() => {}
+        embedded = embed_pages(scripts, unreadable == 0) => {
+            embedded.context("Page embedding unavailable")?;
+        }
+    }
+    Ok(unreadable)
 }
 
 async fn embed_pages(scripts: &Scripts, complete: bool) -> Result<()> {
