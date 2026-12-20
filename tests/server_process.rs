@@ -61,7 +61,23 @@ fn prepares_a_library_and_exits() -> Result<()> {
     };
     assert_eq!(prepare()?.code(), Some(1), "no books to prepare");
     fs::write(path("books/Locked.pdf"), b"%PDF-1.7")?;
+    fs::write(
+        path("books/Atlas.pdf"),
+        b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 60 80]>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 80 60]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+",
+    )?;
     assert!(prepare()?.success());
+    let pages = rusqlite::Connection::open(path("state/page-images.sqlite3"))?
+        .prepare("SELECT page FROM previews WHERE substr(jpeg, 1, 2)=x'ffd8'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<i64>, _>>()?;
+    assert_eq!(pages, [1, 2]);
     Ok(())
 }
 

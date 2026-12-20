@@ -1,11 +1,18 @@
-use std::{fs::File, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    fs::{self, File},
+    path::Path,
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 
+use anyhow::{Context, Result, ensure};
 use axum::{body::Bytes, http::StatusCode};
 use rusqlite::{OptionalExtension, params};
 use tokio::{process::Command, sync::Mutex, time::timeout};
 
 use crate::{
-    books::{Book, Source},
+    books::{Book, Catalog, Source},
     database::Database,
 };
 
@@ -16,6 +23,36 @@ pub(crate) struct Previews {
 }
 
 const CACHE_BYTES: i64 = 32 * 1024 * 1024;
+
+async fn render(source: &Arc<Source>, book: &Book) -> Result<Vec<(i32, Vec<u8>)>> {
+    let open = || {
+        let (source, book) = (Arc::clone(source), book.clone());
+        tokio::task::spawn_blocking(move || source.open(&book))
+    };
+    let (file, _) = open().await??;
+    let folder = tempfile::tempdir()?;
+    let mut command = Command::new("pdftoppm");
+    command
+        .args(["-scale-to", "960", "-cropbox", "-jpeg"])
+        .args(["-jpegopt", "quality=82", "/dev/stdin"])
+        .arg(folder.path().join("page"))
+        .stdin(Stdio::from(file))
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = timeout(Duration::from_secs(900), command.status()).await??;
+    ensure!(status.success(), "Incomplete page images");
+    open().await??;
+    let mut pages = Vec::new();
+    for entry in fs::read_dir(folder.path())? {
+        let path = entry?.path();
+        let number = path
+            .file_stem()
+            .and_then(|name| name.to_str()?.strip_prefix("page-")?.parse().ok())
+            .context("Read a page number")?;
+        pages.push((number, fs::read(path)?));
+    }
+    Ok(pages)
+}
 
 impl Previews {
     pub(crate) fn open(state: &Path) -> Self {
@@ -54,6 +91,34 @@ impl Previews {
             }
         }
         None
+    }
+
+    /// Renders the pages of every book that Poppler can read.
+    pub(crate) async fn prepare(&self, source: &Arc<Source>, catalog: &Catalog) -> Result<()> {
+        let Catalog::Ready { books, .. } = catalog else {
+            return Ok(());
+        };
+        let images = self.prepared.as_ref().context("Open the page images")?;
+        for (id, book) in books {
+            let Ok(pages) = render(source, book).await else {
+                tracing::warn!("Page images unavailable for a book");
+                continue;
+            };
+            let id = id.clone();
+            images
+                .query(move |db| {
+                    let tx = db.transaction()?;
+                    for (page, jpeg) in pages {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO previews(book,page,jpeg) VALUES(?1,?2,?3)",
+                            params![id, page, jpeg],
+                        )?;
+                    }
+                    Ok(tx.commit()?)
+                })
+                .await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn prepare_covers(&self, source: &Arc<Source>, covers: Vec<(String, Book)>) {

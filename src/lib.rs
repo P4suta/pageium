@@ -113,6 +113,8 @@ impl Pageium {
             matches!(&catalog, Catalog::Ready { books, .. } if !books.is_empty()),
             "The books directory has no PDFs"
         );
+        let previews = &self.state.previews;
+        previews.prepare(&self.state.source, &catalog).await?;
         self.state
             .book_text
             .as_ref()
