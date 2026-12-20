@@ -74,7 +74,8 @@ They check the panel surfaces, the inset search field, and the outline around a 
 The first-search scenarios count matches while a distant PDF byte range is unavailable and check highlights across Japanese line breaks and invisible text from optical character recognition.
 They replace a prepared PDF and check that the server removes its obsolete text.
 The password scenario checks that the cache excludes books that require a password.
-The copy-restriction scenario checks that the server returns match positions and keeps the prepared text private.
+The copy-restriction scenario checks that the server returns the prepared text and the reader highlights its matches.
+A Rust test stores text in a database that the previous release prepared.
 [PDF.js find controller](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_find_controller.js)
 
 The wheel tests approach page starts from both directions and check that the fitted reader snaps into place.

@@ -5,7 +5,6 @@ import { gzipSync } from "node:zlib";
 import {
 	getDocument,
 	PDFDataRangeTransport,
-	PermissionFlag,
 	version,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 
@@ -32,9 +31,7 @@ class BookRanges extends PDFDataRangeTransport {
 	}
 }
 
-async function prepare(): Promise<
-	{ body: Buffer; positionsOnly: boolean } | undefined
-> {
+async function prepare(): Promise<Buffer | undefined> {
 	setPriority(0, 10);
 	const task = getDocument({
 		range: new BookRanges(fstatSync(0).size, new Uint8Array()),
@@ -48,11 +45,6 @@ async function prepare(): Promise<
 	try {
 		const pdf = await task.promise;
 		if (pdf.numPages > 100_000) return;
-		const { info } = await pdf.getMetadata();
-		const permissions = await pdf.getPermissions();
-		const positionsOnly = permissions
-			? !permissions.has(PermissionFlag.COPY)
-			: Boolean("EncryptFilterName" in info && info.EncryptFilterName);
 		const pages: string[] = [];
 		let size = 0;
 		for (let number = 1; number <= pdf.numPages; number++) {
@@ -70,21 +62,16 @@ async function prepare(): Promise<
 			pages.push(text);
 			page.cleanup();
 		}
-		return {
-			body: gzipSync(JSON.stringify({ version, pages })),
-			positionsOnly,
-		};
+		return gzipSync(JSON.stringify({ version, pages }));
 	} finally {
 		await task.destroy();
 	}
 }
 
 try {
-	const result = await prepare();
-	if (result) {
-		process.stdout.write(result.body);
-		process.exitCode = result.positionsOnly ? 3 : 0;
-	} else process.exitCode = 2;
+	const body = await prepare();
+	if (body) process.stdout.write(body);
+	else process.exitCode = 2;
 } catch (error) {
 	process.exitCode =
 		error instanceof Error && error.name === "PasswordException" ? 2 : 1;
