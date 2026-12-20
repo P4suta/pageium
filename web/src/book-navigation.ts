@@ -51,6 +51,7 @@ export class BookNavigation {
 	#searchRequest = 0;
 	#destinationRequest = 0;
 	#revealPage = 0;
+	#citedPage = 0;
 	#outlineLoaded = false;
 	#closed = false;
 
@@ -197,12 +198,20 @@ export class BookNavigation {
 		return false;
 	}
 
-	async #search(action: FindAction = "query"): Promise<void> {
+	cite(text: string): void {
+		this.#input.value = text;
+		this.#findPanel.hidden = false;
+		this.#findButton.setAttribute("aria-expanded", "true");
+		void this.#search("query", this.currentPage());
+	}
+
+	async #search(action: FindAction = "query", citedPage = 0): Promise<void> {
 		const query = this.#input.value;
 		if (action === "query" && this.#query === query) return;
 		const request = ++this.#searchRequest;
 		this.#query = query;
 		this.#revealPage = 0;
+		this.#citedPage = citedPage;
 		this.#previous.disabled = this.#next.disabled = !query;
 		if (!query) {
 			this.#find?.hide();
@@ -221,6 +230,7 @@ export class BookNavigation {
 					this.currentPage,
 					(number) => {
 						if (this.#findPanel.hidden || !this.#query) return;
+						if (this.#citedPage && this.#citedPage !== number) return;
 						this.#revealPage = number;
 						if (!this.#pages.has(number)) this.goTo(number);
 					},

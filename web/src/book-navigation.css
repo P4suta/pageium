@@ -122,7 +122,7 @@
 }
 
 @media (min-width: 60rem) {
-	.reader-header:has(.book-tools) {
+	.reader-header:has(.book-tools):not(:has(.book-return)) {
 		grid-template-columns: auto minmax(0, 1fr) auto auto auto;
 		grid-template-areas: "back title navigation fit position";
 	}

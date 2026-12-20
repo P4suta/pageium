@@ -1,6 +1,7 @@
 mod book_text;
 mod books;
 mod database;
+mod library_search;
 mod previews;
 mod progress;
 mod range;

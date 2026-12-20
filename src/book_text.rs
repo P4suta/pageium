@@ -20,18 +20,21 @@ use tokio::{
 use crate::{
     books::{Book, Catalog, Source},
     database::Database,
+    library_search::LibrarySearch,
 };
 
 pub(crate) struct BookText {
     database: Arc<Database>,
     worker: OnceCell<watch::Sender<Arc<Catalog>>>,
     extractor: PathBuf,
+    pub(crate) library: LibrarySearch,
 }
 
 impl BookText {
     pub(crate) fn open(state: &Path, web: &Path) -> Result<Self> {
+        let path = state.join("book-text.sqlite3");
         let database = Database::open(
-            &state.join("book-text.sqlite3"),
+            &path,
             "PRAGMA auto_vacuum=FULL;
              BEGIN;
              CREATE TABLE IF NOT EXISTS book_pages(book TEXT PRIMARY KEY, extractor TEXT NOT NULL, body BLOB);
@@ -42,6 +45,7 @@ impl BookText {
             database: Arc::new(database),
             worker: OnceCell::new(),
             extractor: web.join("../src/prepare-book-text.mts"),
+            library: LibrarySearch::new(web.join("../src/search-library.mts"), path, revision()),
         })
     }
 
