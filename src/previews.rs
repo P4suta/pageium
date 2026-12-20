@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self, File},
     path::Path,
     process::Stdio,
@@ -23,6 +24,18 @@ pub(crate) struct Previews {
 }
 
 const CACHE_BYTES: i64 = 32 * 1024 * 1024;
+const INPUT: &str = if cfg!(unix) { "/dev/stdin" } else { "-" };
+
+fn renderer(file: File) -> Command {
+    let mut command = Command::new("pdftoppm");
+    command
+        .args(["-scale-to", "960", "-cropbox", "-jpeg"])
+        .args(["-jpegopt", "quality=82"])
+        .stdin(Stdio::from(file))
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
 
 async fn render(source: &Arc<Source>, book: &Book) -> Result<Vec<(i32, Vec<u8>)>> {
     let open = || {
@@ -31,14 +44,8 @@ async fn render(source: &Arc<Source>, book: &Book) -> Result<Vec<(i32, Vec<u8>)>
     };
     let (file, _) = open().await??;
     let folder = tempfile::tempdir()?;
-    let mut command = Command::new("pdftoppm");
-    command
-        .args(["-scale-to", "960", "-cropbox", "-jpeg"])
-        .args(["-jpegopt", "quality=82", "/dev/stdin"])
-        .arg(folder.path().join("page"))
-        .stdin(Stdio::from(file))
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    let mut command = renderer(file);
+    command.arg(INPUT).arg(folder.path().join("page"));
     let status = timeout(Duration::from_secs(900), command.status()).await??;
     ensure!(status.success(), "Incomplete page images");
     open().await??;
@@ -52,6 +59,23 @@ async fn render(source: &Arc<Source>, book: &Book) -> Result<Vec<(i32, Vec<u8>)>
         pages.push((number, fs::read(path)?));
     }
     Ok(pages)
+}
+
+async fn retain(images: &Database, current: HashSet<String>) -> Result<HashSet<String>> {
+    images
+        .query(move |db| {
+            let tx = db.transaction()?;
+            let stored = tx
+                .prepare("SELECT DISTINCT book FROM previews")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<HashSet<String>, _>>()?;
+            for id in stored.difference(&current) {
+                tx.execute("DELETE FROM previews WHERE book=?1", [id])?;
+            }
+            tx.commit()?;
+            Ok(&stored & &current)
+        })
+        .await
 }
 
 impl Previews {
@@ -93,13 +117,14 @@ impl Previews {
         None
     }
 
-    /// Renders the pages of every book that Poppler can read.
+    /// Renders the pages of each new book and removes the images of missing books.
     pub(crate) async fn prepare(&self, source: &Arc<Source>, catalog: &Catalog) -> Result<()> {
         let Catalog::Ready { books, .. } = catalog else {
             return Ok(());
         };
         let images = self.prepared.as_ref().context("Open the page images")?;
-        for (id, book) in books {
+        let known = retain(images, books.keys().cloned().collect()).await?;
+        for (id, book) in books.iter().filter(|(id, _)| !known.contains(*id)) {
             let Ok(pages) = render(source, book).await else {
                 tracing::warn!("Page images unavailable for a book");
                 continue;
@@ -151,26 +176,8 @@ impl Previews {
             return Ok(stored);
         }
         let number = page.to_string();
-        let mut command = Command::new("pdftoppm");
-        command
-            .args([
-                "-f",
-                &number,
-                "-l",
-                &number,
-                "-singlefile",
-                "-scale-to",
-                "960",
-                "-cropbox",
-                "-jpeg",
-                "-jpegopt",
-                "quality=82",
-                if cfg!(unix) { "/dev/stdin" } else { "-" },
-            ])
-            .stdin(Stdio::from(file))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
+        let mut command = renderer(file);
+        command.args(["-f", &number, "-l", &number, "-singlefile", INPUT]);
         let output = timeout(Duration::from_secs(20), command.output())
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?

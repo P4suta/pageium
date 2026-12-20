@@ -73,11 +73,26 @@ trailer<</Root 1 0 R>>
 ",
     )?;
     assert!(prepare()?.success());
-    let pages = rusqlite::Connection::open(path("state/page-images.sqlite3"))?
+    let images = rusqlite::Connection::open(path("state/page-images.sqlite3"))?;
+    let pages = images
         .prepare("SELECT page FROM previews WHERE substr(jpeg, 1, 2)=x'ffd8'")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<i64>, _>>()?;
     assert_eq!(pages, [1, 2]);
+
+    images.execute("UPDATE previews SET jpeg=x'ffd8'", [])?;
+    let kept = || {
+        images.query_row(
+            "SELECT count(*) FROM previews WHERE jpeg=x'ffd8'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+    };
+    assert!(prepare()?.success());
+    assert_eq!(kept()?, 2);
+    fs::remove_file(path("books/Atlas.pdf"))?;
+    assert!(prepare()?.success());
+    assert_eq!(kept()?, 0);
     Ok(())
 }
 
