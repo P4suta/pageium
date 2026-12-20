@@ -235,7 +235,7 @@ export class BookNavigation {
 					},
 				);
 			}
-			await this.#find.search(query, action);
+			this.#find.search(query, action);
 		} catch {
 			if (request === this.#searchRequest)
 				this.#status.textContent = "Search unavailable";

@@ -884,19 +884,10 @@ test("unlocks an encrypted document after an incorrect password", async ({
 				readOnly: true,
 			});
 			try {
-				const record = db.prepare(
-					"SELECT body FROM prepared_pages WHERE book=?",
-				);
+				const record = db.prepare("SELECT body FROM book_pages WHERE book=?");
 				await expect.poll(() => record.get(id)).toEqual({ body: null });
 				expect(
 					(await page.request.get(`${url}/api/books/${id}/text`)).status(),
-				).toBe(404);
-				expect(
-					(
-						await page.request.post(`${url}/api/books/${id}/matches`, {
-							data: { query: "paper" },
-						})
-					).status(),
 				).toBe(404);
 			} finally {
 				db.close();

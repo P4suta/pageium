@@ -4,7 +4,6 @@ mod database;
 mod previews;
 mod progress;
 mod range;
-mod search;
 mod web;
 
 use std::{

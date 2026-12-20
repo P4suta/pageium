@@ -186,7 +186,10 @@ export async function withLibrary<T>(
 				"--listen",
 				"127.0.0.1:0",
 			],
-			{ stdio: ["ignore", "ignore", "pipe"] },
+			{
+				env: { ...process.env, NO_COLOR: "1" },
+				stdio: ["ignore", "ignore", "pipe"],
+			},
 		);
 		const exit = new Promise<void>((resolve) =>
 			child.once("close", () => resolve()),

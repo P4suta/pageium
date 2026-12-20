@@ -7,7 +7,6 @@ import {
 } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import { bookUrl } from "./api";
 import type { TextMatch } from "./page-content";
-import { PositionSearch } from "./position-search";
 
 export type FindAction = "query" | "next" | "previous" | "resume";
 
@@ -32,12 +31,11 @@ async function preparedPages(
 	id: string,
 	count: number,
 	signal: AbortSignal,
-): Promise<string[] | "positions" | null> {
+): Promise<string[] | null> {
 	try {
 		const response = await fetch(`${bookUrl(id)}/text`, {
 			signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
 		});
-		if (response.status === 204) return "positions";
 		if (
 			!response.ok ||
 			!response.body ||
@@ -74,10 +72,6 @@ export class BookFind {
 	readonly #links = new PDFLinkService({ eventBus: this.#events });
 	readonly #controller: DocumentFind;
 	readonly #abort = new AbortController();
-	readonly #source: ReturnType<typeof preparedPages>;
-	readonly #positions: PositionSearch;
-	#request = 0;
-	#useOriginal = false;
 
 	constructor(
 		pdf: PDFDocumentProxy,
@@ -101,19 +95,10 @@ export class BookFind {
 			linkService: this.#links,
 			delay: 0,
 		});
-		this.#positions = new PositionSearch(
-			id,
-			pdf.numPages,
-			currentPage,
-			reveal,
-			refresh,
-			report,
-		);
-		this.#source = preparedPages(id, pdf.numPages, this.#abort.signal);
+		const source = preparedPages(id, pdf.numPages, this.#abort.signal);
 		this.#controller.setDocument({
 			getPage: async (number) => {
-				const source = await this.#source;
-				const text = Array.isArray(source) ? source[number - 1] : undefined;
+				const text = (await source)?.[number - 1];
 				this.#abort.signal.throwIfAborted();
 				if (text === undefined) return pdf.getPage(number);
 				return { getTextContent: async () => ({ items: [{ str: text }] }) };
@@ -157,18 +142,9 @@ export class BookFind {
 		);
 	}
 
-	async search(query: string, action: FindAction): Promise<void> {
-		const request = ++this.#request;
-		const source = await this.#source;
-		if (request !== this.#request) return;
+	search(query: string, action: FindAction): void {
 		const previous = action === "previous";
 		const again = previous || action === "next";
-		if (source === "positions" && !this.#useOriginal) {
-			const found = await this.#positions.search(query, again, previous);
-			if (found || request !== this.#request) return;
-			this.#positions.hide();
-			this.#useOriginal = true;
-		}
 		this.#events.dispatch("find", {
 			source: this,
 			type: again ? "again" : action === "resume" ? "highlightallchange" : "",
@@ -182,7 +158,6 @@ export class BookFind {
 	}
 
 	match(page: number): TextMatch | null {
-		if (this.#positions.active) return this.#positions.match(page);
 		const selection = this.#controller.selected;
 		if (
 			!this.#controller.highlightMatches ||
@@ -200,14 +175,10 @@ export class BookFind {
 	}
 
 	hide(): void {
-		this.#request++;
-		this.#positions.hide();
 		this.#events.dispatch("findbarclose", { source: this });
 	}
 
 	close(): void {
-		this.#request++;
-		this.#positions.hide();
 		this.#abort.abort();
 		this.#controller.setDocument(null);
 		this.#links.setDocument(null);
