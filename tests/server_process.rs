@@ -37,6 +37,35 @@ fn poll<T>(mut check: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 }
 
 #[test]
+fn prepares_a_library_and_exits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = |name: &str| root.path().join(name);
+    for name in ["books", "web", "src"] {
+        fs::create_dir(path(name))?;
+    }
+    fs::write(path("web/index.html"), b"Pageium")?;
+    fs::write(path("src/prepare-book-text.mts"), "process.exit(2);")?;
+    fs::write(path("src/embed-library.mts"), "")?;
+    let prepare = || {
+        Command::new(env!("CARGO_BIN_EXE_pageium"))
+            .arg("--books")
+            .arg(path("books"))
+            .arg("--state")
+            .arg(path("state"))
+            .arg("--web")
+            .arg(path("web"))
+            .args(["--prepare", "only"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    };
+    assert_eq!(prepare()?.code(), Some(1), "no books to prepare");
+    fs::write(path("books/Locked.pdf"), b"%PDF-1.7")?;
+    assert!(prepare()?.success());
+    Ok(())
+}
+
+#[test]
 fn serves_http_and_shuts_down_on_sigterm() -> Result<()> {
     let root = tempfile::tempdir()?;
     let books = root.path().join("books");

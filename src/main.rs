@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use pageium::{Pageium, Paths};
 
 #[derive(Parser)]
@@ -23,9 +23,28 @@ struct Args {
     #[arg(long, env = "PAGEIUM_SMB_MOUNT")]
     smb_mount: Option<PathBuf>,
 
+    /// When to prepare book text and page embeddings.
+    #[arg(
+        long,
+        env = "PAGEIUM_PREPARE",
+        value_enum,
+        default_value = "after-scans"
+    )]
+    prepare: Prepare,
+
     /// Address to listen on.
     #[arg(long, env = "PAGEIUM_LISTEN", default_value = "127.0.0.1:8787")]
     listen: SocketAddr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Prepare {
+    /// Prepare new books after each scan while serving.
+    AfterScans,
+    /// Prepare new books once and exit.
+    Only,
+    /// Serve what another computer prepared.
+    Elsewhere,
 }
 
 #[tokio::main(worker_threads = 2)]
@@ -38,12 +57,21 @@ async fn main() -> Result<()> {
         args.web.join("index.html").is_file(),
         "The built web application is missing. Run just build."
     );
-    let app = Pageium::open(Paths {
+    let paths = Paths {
         books: args.books,
         state: args.state,
         web: args.web,
         smb_mount: args.smb_mount,
-    })?;
+    };
+    let app = match args.prepare {
+        Prepare::AfterScans => Pageium::open(paths)?,
+        Prepare::Only | Prepare::Elsewhere => Pageium::open_prepared(paths)?,
+    };
+    if args.prepare == Prepare::Only {
+        let unreadable = app.prepare().await?;
+        tracing::info!(unreadable, "Library prepared");
+        return Ok(());
+    }
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .context("Bind Pageium listener")?;
