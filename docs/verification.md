@@ -83,6 +83,13 @@ Node tests cover folded text, quoted phrases, spelling variants, and books that 
 Rust tests abandon a query, stop the search process, and page through results within a folder.
 [PDF.js find controller](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_find_controller.js)
 
+The related-page tests rank fixed vectors, so they need no language model.
+They check the passage boundaries, the thresholds, the reuse of stored embeddings, and the refusal of a damaged model.
+Another test starts the inference runtime in an empty home directory and checks that it writes no telemetry cache.
+A Rust test interrupts the embedding process with a new scan.
+To judge the ranking, search a real library for questions with known answers and for unrelated questions.
+[ONNX Runtime telemetry](https://github.com/microsoft/onnxruntime/blob/v1.31.1/docs/Privacy.md)
+
 The wheel tests approach page starts from both directions and check that the fitted reader snaps into place.
 They check free scrolling inside tall pages, while magnified, and with reduced motion.
 Returning to the fitted scale preserves the reading point until the next vertical scroll.

@@ -1,4 +1,4 @@
-use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{ffi::OsString, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,7 @@ pub(crate) struct LibraryQuery {
 pub(crate) struct LibraryMatches {
     pub(crate) searched: usize,
     pub(crate) total: usize,
+    pub(crate) related: bool,
     pub(crate) hits: Vec<LibraryHit>,
 }
 
@@ -46,8 +47,7 @@ pub(crate) struct LibrarySearch(Arc<Worker>);
 
 struct Worker {
     script: PathBuf,
-    database: PathBuf,
-    revision: &'static str,
+    arguments: Vec<OsString>,
     process: Mutex<Option<Process>>,
 }
 
@@ -58,11 +58,10 @@ struct Process {
 }
 
 impl LibrarySearch {
-    pub(crate) fn new(script: PathBuf, database: PathBuf, revision: &'static str) -> Self {
+    pub(crate) fn new(script: PathBuf, arguments: Vec<OsString>) -> Self {
         Self(Arc::new(Worker {
             script,
-            database,
-            revision,
+            arguments,
             process: Mutex::new(None),
         }))
     }
@@ -79,8 +78,7 @@ impl Worker {
         let mut child = Command::new("node")
             .arg("--max-old-space-size=1024")
             .arg(&self.script)
-            .arg(&self.database)
-            .arg(self.revision)
+            .args(&self.arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -127,7 +125,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const { query } = JSON.parse(line);
     if (query === "exit") process.exit(1);
     if (query === "slow") await new Promise((done) => setTimeout(done, 200));
-    const reply = query === "fail" ? null : { searched: process.pid, total: 0, hits: [] };
+    const reply = query === "fail" ? null : { searched: process.pid, total: 0, related: false, hits: [] };
     process.stdout.write(`${JSON.stringify(reply)}\n`);
 }
 "#;
@@ -146,7 +144,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         let root = tempfile::tempdir()?;
         let script = root.path().join("worker.mjs");
         std::fs::write(&script, WORKER)?;
-        let search = LibrarySearch::new(script, root.path().join("text.sqlite3"), "current");
+        let search = LibrarySearch::new(script, Vec::new());
         let process = search.find(query("first")).await?.searched;
 
         let abandoned = timeout(Duration::from_millis(20), search.find(query("slow"))).await;

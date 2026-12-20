@@ -328,7 +328,7 @@ export class Shelf {
 					query
 						? message(
 								"No matching titles",
-								"Pages that contain your search appear below.",
+								"Pages from the books appear below.",
 								"search",
 							)
 						: this.#location.folder

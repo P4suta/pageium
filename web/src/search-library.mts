@@ -1,53 +1,60 @@
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
-import { gunzipSync } from "node:zlib";
-import { type LibraryQuery, LibraryText } from "./library-text.mts";
+import { EmbeddedPages } from "./embedded-pages.mts";
+import type { Embed } from "./embedding.mts";
+import {
+	type LibraryMatches,
+	type LibraryQuery,
+	LibraryText,
+} from "./library-text.mts";
+import { readTerms } from "./page-text.mts";
+import { isRecord, isStrings, PreparedText } from "./prepared-text.mts";
 
-const [path, extractor] = process.argv.slice(2);
-if (!path || !extractor) throw new Error("Missing text database or revision");
-const db = new DatabaseSync(path, { readOnly: true, timeout: 3000 });
-const version = db.prepare("PRAGMA data_version");
-const prepared = db.prepare(
-	"SELECT book FROM book_pages WHERE extractor=? AND body IS NOT NULL",
-);
-const body = db.prepare(
-	"SELECT body FROM book_pages WHERE book=? AND extractor=?",
-);
+const [textPath, extractor, pagesPath, model] = process.argv.slice(2);
+if (!textPath || !extractor || !pagesPath || !model)
+	throw new Error("Missing text database, revision, page database, or model");
+const prepared = new PreparedText(textPath, extractor);
 const library = new LibraryText();
 let loaded: unknown;
+let store: EmbeddedPages | undefined;
+let embed: Embed | undefined;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isStrings(value: unknown): value is string[] {
-	return (
-		Array.isArray(value) && value.every((item) => typeof item === "string")
-	);
-}
-
-function readPages(book: string, revision: string): string[] {
-	const bytes = body.get(book, revision)?.body;
-	if (!(bytes instanceof Uint8Array)) return [];
-	try {
-		const payload: unknown = JSON.parse(gunzipSync(bytes).toString());
-		if (isRecord(payload) && isStrings(payload.pages)) return payload.pages;
-	} catch {
-		// Leave one damaged book out of the search and keep the others.
-	}
-	return [];
-}
-
-function refresh(revision: string): void {
-	const current = version.get()?.data_version;
-	if (current === loaded) return;
-	const books = new Set<string>();
-	for (const { book } of prepared.all(revision))
-		if (typeof book === "string") books.add(book);
+function refresh(): void {
+	const version = prepared.version();
+	if (version === loaded) return;
+	const books = prepared.books();
 	library.retain(books);
 	for (const book of books)
-		if (!library.has(book)) library.add(book, readPages(book, revision));
-	loaded = current;
+		if (!library.has(book)) library.add(book, prepared.pages(book));
+	loaded = version;
+}
+
+async function relate(
+	query: LibraryQuery,
+	pagesPath: string,
+	model: string,
+): Promise<LibraryMatches["hits"]> {
+	try {
+		store ??= new EmbeddedPages(pagesPath, true);
+		if (!library.embed(store)) return [];
+		const { embedQuestion, loadModel } = await import("./embedding.mts");
+		embed ??= await loadModel(model, 2);
+		return library.relate(query, await embedQuestion(embed, query.query));
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : "Ranking failed");
+		return [];
+	}
+}
+
+async function search(
+	query: LibraryQuery,
+	pagesPath: string,
+	model: string,
+): Promise<LibraryMatches> {
+	refresh();
+	const matches = library.search(query);
+	if (matches.total || !readTerms(query.query)?.spellings) return matches;
+	const hits = await relate(query, pagesPath, model);
+	return { ...matches, total: hits.length, related: hits.length > 0, hits };
 }
 
 function readQuery(line: string): LibraryQuery {
@@ -69,11 +76,9 @@ function readQuery(line: string): LibraryQuery {
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
-	let reply: unknown = null;
+	let reply: LibraryMatches | null = null;
 	try {
-		const query = readQuery(line);
-		refresh(extractor);
-		reply = library.search(query);
+		reply = await search(readQuery(line), pagesPath, model);
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : "Search failed");
 	}

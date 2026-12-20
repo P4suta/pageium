@@ -1,9 +1,13 @@
 FROM docker.io/library/node:26.13.1-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS web
 WORKDIR /build
 COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
+RUN mkdir /runtime \
+    && cp -R --parents node_modules/@napi-rs node_modules/@huggingface/tokenizers node_modules/onnxruntime-common \
+        node_modules/onnxruntime-node/package.json node_modules/onnxruntime-node/dist \
+        "node_modules/onnxruntime-node/bin/napi-v6/linux/$(node -p process.arch)" /runtime
 
 FROM docker.io/library/rust:1.100.0-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS server
 WORKDIR /build
@@ -20,8 +24,8 @@ RUN apt-get update \
 COPY --from=server /build/target/release/pageium /usr/local/bin/pageium
 COPY --from=web /build/dist /opt/pageium/web
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
-COPY --from=web /build/src/prepare-book-text.mts /build/src/search-library.mts /build/src/library-text.mts /build/src/page-text.mts /opt/pageium/src/
-COPY --from=web /build/node_modules/@napi-rs /opt/pageium/node_modules/@napi-rs
+COPY --from=web /build/src/*.mts /opt/pageium/src/
+COPY --from=web /runtime/node_modules /opt/pageium/node_modules
 COPY --from=web /build/node_modules/pdfjs-dist/package.json /opt/pageium/node_modules/pdfjs-dist/
 COPY --from=web /build/node_modules/pdfjs-dist/legacy/build/pdf.mjs /build/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs /opt/pageium/node_modules/pdfjs-dist/legacy/build/
 RUN cd /opt/pageium/node_modules/pdfjs-dist \

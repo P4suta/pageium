@@ -310,6 +310,7 @@ struct PassageView<'a> {
 #[derive(Serialize)]
 struct PassagesView<'a> {
     hits: Vec<PassageView<'a>>,
+    related: bool,
     searched: usize,
     books: usize,
     #[serde(flatten)]
@@ -371,6 +372,7 @@ async fn passages(
         .collect();
     Ok(Json(PassagesView {
         hits,
+        related: found.related,
         searched: found.searched,
         books: selected.len(),
         pagination: Pagination {
